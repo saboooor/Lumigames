@@ -109,7 +109,7 @@ Place a **heavy weighted pressure plate** at the finish. Any such plate inside t
 /lg join parkour
 ```
 
-Use `/lg restart` (or the confirmed Restart course dialog) to clear saved progress and reset the timer. Use `/lg revert` to return to your last checkpoint. Use `/lg leave` to save course progress, leave and return. Winning clears that course's saved checkpoint. Deleted checkpoints are ignored safely on later joins.
+Use `/lg restart` (or the confirmed Restart course dialog) to clear saved progress and reset the timer. Use `/lg revert` to return to your last checkpoint. Use `/lg leave` to save course progress, leave and return. Winning or running out of time clears that course's saved checkpoint. If a saved run has already reached the current time limit, the next attempt starts fresh. Deleted checkpoints are ignored safely on later joins.
 
 By default, players return to their exact pre-game location, including world and facing. `/lg admin set parkour exit` sets an explicit return location instead; it must be outside the arena. To return to the original location again, remove the arena's `exit` entry while the server is stopped.
 
