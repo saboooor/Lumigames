@@ -24,8 +24,8 @@ No arena is enabled automatically. Administrators define boundaries, spawns, obj
 | `LIVES` | Last player or team remaining wins. Configurable lives. |
 | `SPLEEF` | Break snow blocks and eliminate opponents. Leaving the playable cuboid costs a life. Snow is restored after the match. |
 | `CTF` | Take the enemy flag and return to your own flag while it is home. Death or leaving returns a carried flag. |
-| `INFECTION` | One player starts infected. Death infects survivors; survivors win if time expires. |
-| `JUGGERNAUT` | Only the Juggernaut earns kill points. Killing them transfers the role and resistance buff. |
+| `INFECTION` | One player starts infected. Death infects survivors. Survivors win if time expires or the last infected player leaves. |
+| `JUGGERNAUT` | Only the Juggernaut earns kill points. Killing them transfers the role and resistance buff. If they leave, the next active player in join order takes over. |
 | `TREASURE` | Right-click distinct configured treasure blocks. Find the target count, or all configured treasures if fewer. `/lg hint` gives distance to the nearest remaining treasure. |
 | `CUSTOM` | Award points through admin commands or once-per-session score signs. Supports teams. |
 

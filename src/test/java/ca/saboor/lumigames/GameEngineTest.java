@@ -187,6 +187,53 @@ class GameEngineTest {
         assertEquals("red", engine.session(a).team); assertEquals("blue", engine.session(b).team);
         engine.died(b, a); assertFalse(engine.matches.containsKey(arena.id)); assertNull(engine.session(a));
     }
+    @Test void lastInfectedLeavingEndsUnlimitedMatchForSurvivors() {
+        arena.mode = Arena.Mode.INFECTION; arena.teams = true; arena.minPlayers = 2; arena.lobby = arena.start;
+        arena.redSpawn = arena.start; arena.blueSpawn = new Location(world, 2, 65, 2); arena.duration = 0;
+        Player infected = player(), survivor = player(), observer = player();
+        engine.join(infected, arena, false); engine.join(survivor, arena, false); engine.join(observer, arena, true);
+        engine.start(engine.match(arena));
+        engine.disconnect(infected); engine.tick();
+        assertTrue(engine.matches.isEmpty());
+        assertEquals(1, store.stat(survivor.getUniqueId(), arena.id, "wins"));
+        assertEquals(0, store.stat(infected.getUniqueId(), arena.id, "wins"));
+        assertEquals(0, store.stat(observer.getUniqueId(), arena.id, "wins"));
+    }
+    @Test void blockedInfectionStartDoesNotAwardAForfeit() {
+        arena.mode = Arena.Mode.INFECTION; arena.teams = true; arena.minPlayers = 2; arena.lobby = arena.start;
+        arena.redSpawn = new Location(world, 4, 65, 2); arena.blueSpawn = new Location(world, 2, 65, 2);
+        Player infected = player(), survivor = player();
+        engine.join(infected, arena, false); engine.join(survivor, arena, false);
+        when(infected.teleport(arena.redSpawn, TeleportCause.PLUGIN)).thenReturn(false);
+        engine.start(engine.match(arena)); engine.tick();
+        assertTrue(engine.matches.isEmpty());
+        assertEquals(0, store.stat(survivor.getUniqueId(), arena.id, "wins"));
+    }
+    @Test void departingJuggernautPassesRoleAndBuffToParticipantOnce() {
+        arena.mode = Arena.Mode.JUGGERNAUT; arena.minPlayers = 2; arena.lobby = arena.start; arena.duration = 0;
+        Player boss = player(), observer = player(), next = player(), other = player();
+        for (Player p : List.of(boss, observer, next, other)) engine.join(p, arena, p == observer);
+        Match match = engine.match(arena); engine.start(match);
+        assertEquals(boss.getUniqueId(), match.juggernaut);
+        engine.disconnect(boss); engine.tick(); engine.tick();
+        assertEquals(next.getUniqueId(), match.juggernaut);
+        verify(next).addPotionEffect(argThat(effect -> effect.getType().equals(org.bukkit.potion.PotionEffectType.RESISTANCE) && effect.isInfinite()));
+        verify(observer, never()).addPotionEffect(any());
+        engine.died(other, next);
+        assertEquals(1, engine.session(next).score);
+        engine.died(next, other);
+        assertEquals(other.getUniqueId(), match.juggernaut);
+    }
+    @Test void blockedStartDoesNotGiveJuggernautBuffToRestoredPlayer() {
+        arena.mode = Arena.Mode.JUGGERNAUT; arena.minPlayers = 2; arena.lobby = new Location(world, 3, 65, 2);
+        Player blocked = player(), next = player(), other = player();
+        for (Player p : List.of(blocked, next, other)) engine.join(p, arena, false);
+        when(blocked.teleport(arena.start, TeleportCause.PLUGIN)).thenReturn(false);
+        Match match = engine.match(arena); engine.start(match);
+        assertFalse(engine.pending(blocked));
+        verify(blocked, never()).addPotionEffect(any());
+        assertEquals(next.getUniqueId(), match.juggernaut);
+    }
     @Test void teamKillsDoNotScore() {
         arena.mode = Arena.Mode.KILLS; arena.teams = true; arena.minPlayers = 2; arena.lobby = arena.start;
         arena.redSpawn = arena.start; arena.blueSpawn = arena.start;
