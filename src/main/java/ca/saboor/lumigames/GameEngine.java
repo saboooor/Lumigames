@@ -239,7 +239,17 @@ final class GameEngine {
         try { store.win(s.player, s.arena.id, s.finishTime); }
         catch (IOException e) { plugin.failure(p, "Could not save your result; rewards were withheld", e); return; }
         plugin.message(p, "You won " + s.arena.name + " in " + s.finishTime / 1000.0 + "s!");
-        for (String command : s.arena.rewards) Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.replace("{player}", p.getName()).replace("{uuid}", s.player.toString()).replace("{arena}", s.arena.id));
+        List<String> rewards = List.copyOf(s.arena.rewards);
+        for (int i = 0; i < rewards.size(); i++) {
+            String command = rewards.get(i).replace("{player}", p.getName()).replace("{uuid}", s.player.toString()).replace("{arena}", s.arena.id);
+            String context = "Reward " + (i + 1) + " for " + s.player + " in " + s.arena.id;
+            try {
+                if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command)) plugin.getLogger().warning(context + " was not recognized.");
+            } catch (RuntimeException e) {
+                // A third-party command must not interrupt restoration of the remaining players.
+                plugin.getLogger().log(java.util.logging.Level.SEVERE, context + " failed.", e);
+            }
+        }
     }
     void end(Match m, Set<UUID> winners) {
         // Mark finished before leave callbacks; all participants are restored, including spectators.

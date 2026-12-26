@@ -180,6 +180,32 @@ class GameEngineTest {
         assertNull(engine.session(a)); assertNull(engine.session(b)); assertFalse(engine.matches.containsKey(arena.id));
         assertEquals(1, store.stat(a.getUniqueId(), arena.id, "kills")); assertEquals(1, store.stat(a.getUniqueId(), arena.id, "wins"));
     }
+    @Test void failedRewardsDoNotStrandOtherParticipantsOrSkipLaterCommands() {
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start; arena.target = 1;
+        arena.rewards.addAll(List.of("broken {player}", "missing {uuid}", "announce {arena}"));
+        Player winner = player(), opponent = player(), spectator = player();
+        engine.join(winner, arena, false); engine.join(opponent, arena, false); engine.join(spectator, arena, true);
+        engine.start(engine.match(arena));
+        var console = mock(org.bukkit.command.ConsoleCommandSender.class);
+        bukkit.when(Bukkit::getConsoleSender).thenReturn(console);
+        bukkit.when(() -> Bukkit.dispatchCommand(console, "broken Player")).thenAnswer(call -> {
+            assertFalse(engine.pending(winner));
+            assertEquals(1, store.stat(winner.getUniqueId(), arena.id, "wins"));
+            throw new org.bukkit.command.CommandException("reward plugin failed");
+        });
+        bukkit.when(() -> Bukkit.dispatchCommand(console, "announce parkour")).thenReturn(true);
+
+        engine.died(opponent, winner);
+
+        bukkit.verify(() -> Bukkit.dispatchCommand(console, "broken Player"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(console, "missing " + winner.getUniqueId()));
+        bukkit.verify(() -> Bukkit.dispatchCommand(console, "announce parkour"));
+        assertTrue(engine.matches.isEmpty());
+        for (Player p : List.of(winner, opponent, spectator)) {
+            assertFalse(engine.pending(p));
+            verify(p).saveData();
+        }
+    }
     @Test void infectionTurnsLastSurvivorAndResolvesMatch() {
         arena.mode = Arena.Mode.INFECTION; arena.teams = true; arena.minPlayers = 2; arena.lobby = arena.start;
         arena.redSpawn = arena.start; arena.blueSpawn = new Location(world, 2, 65, 2);

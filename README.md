@@ -224,7 +224,7 @@ Winner commands support `{player}`, `{uuid}` and `{arena}`. For example:
 /lg admin reward arena give {player} diamond 1
 ```
 
-Reward commands run after successful player restoration and result persistence. They can invoke your existing economy or reward plugins. External console commands are not transactional: a server crash can interrupt a reward sequence. A finish waiting for a blocked teleport is retained in memory and awarded after recovery succeeds; a server crash before that recovery preserves player inventory but does not preserve the pending win/reward.
+Reward commands run after successful player restoration and result persistence. They can invoke your existing economy or reward plugins. If a command is missing or throws an exception, Lumigames logs the arena, player UUID and command number, then continues with the next command. Failed commands are never retried automatically. A server crash can interrupt a reward sequence. A finish waiting for a blocked teleport is retained in memory and awarded after recovery succeeds. A server crash before that recovery preserves player inventory but does not preserve the pending win or reward.
 
 ## Signs
 
