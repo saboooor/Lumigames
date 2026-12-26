@@ -15,6 +15,7 @@ import net.kyori.adventure.title.Title;
 final class GameEngine {
     final Lumigames plugin;
     final Store store;
+    private final Set<UUID> closingInventories = new HashSet<>();
     final Map<UUID, Session> sessions = new HashMap<>();
     final Map<String, Match> matches = new HashMap<>();
     final Map<String, BlockJournal> journals = new HashMap<>();
@@ -37,6 +38,7 @@ final class GameEngine {
         DataFiles.save(yaml, recovery(s.player));
     }
     void join(Player p, Arena a, boolean spectate) {
+        if (closingInventories.contains(p.getUniqueId())) return;
         if (!p.hasPermission("lumigames.play")) { plugin.error(p, "You cannot join minigames."); return; }
         if (a.requirePermission && !p.hasPermission("lumigames.arena." + a.id)) { plugin.error(p, "You cannot enter this arena."); return; }
         if (spectate && !p.hasPermission("lumigames.spectate")) { plugin.error(p, "You cannot spectate."); return; }
@@ -48,7 +50,11 @@ final class GameEngine {
         long count = m.players.stream().map(sessions::get).filter(Objects::nonNull).filter(s -> !s.spectator).count();
         if (!spectate && (count >= a.maxPlayers || !a.solo() && m.phase == Match.Phase.RUNNING && !a.lateJoin)) { plugin.error(p, "This match is full or already running."); return; }
         if (spectate && a.solo()) { plugin.error(p, "This arena does not support spectators."); return; }
-        p.closeInventory();
+        if (!closeForEntry(p)) {
+            Match unused = matches.get(a.id);
+            if (unused != null && unused.players.isEmpty()) cleanup(unused);
+            return;
+        }
         Session s = new Session(p.getUniqueId(), a, PlayerSnapshot.capture(p)); s.spectator = spectate;
         if (a.mode == Arena.Mode.SOLO) { s.checkpoint = store.checkpoint(s.player, a.id);
             if (s.checkpoint != null && a.checkpoints.containsKey(s.checkpoint)) {
@@ -66,6 +72,14 @@ final class GameEngine {
         store.increment(s.player, a.id, "plays");
         plugin.message(p, "Joined " + a.name + ". /lg opens your game controls; /lg leave returns you.");
         if (a.solo() || m.phase == Match.Phase.RUNNING) startPlayer(p, s);
+    }
+    private boolean closeForEntry(Player p) {
+        // InventoryCloseEvent can synchronously request a second join before the journal exists.
+        UUID id = p.getUniqueId();
+        closingInventories.add(id);
+        try { p.closeInventory(); return p.isOnline() && !p.isDead(); }
+        catch (RuntimeException e) { plugin.failure(p, "Could not close your inventory. Join cancelled", e); return false; }
+        finally { closingInventories.remove(id); }
     }
     String chooseTeam(Match m) {
         long red = m.players.stream().map(sessions::get).filter(Objects::nonNull).filter(s -> !s.spectator && s.team.equals("red")).count();

@@ -104,6 +104,41 @@ class GameEngineTest {
         engine.join(p, arena, false);
         assertEquals(recovery, Files.readString(engine.recovery(p.getUniqueId()).toPath()));
     }
+    @Test void inventoryCloseCannotReenterJoinAndReplaceTheOriginalSnapshot() throws Exception {
+        Player p = player();
+        doAnswer(call -> {
+            engine.join(p, arena, false);
+            return null;
+        }).doNothing().when(p).closeInventory();
+        doAnswer(call -> { when(p.getLocation()).thenReturn(arena.start); return true; })
+            .when(p).teleport(any(Location.class), eq(TeleportCause.PLUGIN));
+        engine.join(p, arena, false);
+        assertEquals(50, DataFiles.read(engine.recovery(p.getUniqueId())).getLocation("return").getBlockX());
+        assertEquals(1, store.stat(p.getUniqueId(), arena.id, "plays"));
+        verify(p).closeInventory();
+        engine.leave(p); engine.join(p, arena, false);
+        assertEquals(2, store.stat(p.getUniqueId(), arena.id, "plays"));
+    }
+    @Test void inventoryCloseDisconnectAbortsEntryWithoutLockingFutureJoins() {
+        Player p = player();
+        doAnswer(call -> { when(p.isOnline()).thenReturn(false); return null; }).doNothing().when(p).closeInventory();
+        engine.join(p, arena, false);
+        assertFalse(engine.pending(p)); assertTrue(engine.matches.isEmpty()); verify(p.getInventory(), never()).clear();
+        when(p.isOnline()).thenReturn(true);
+        engine.join(p, arena, false);
+        assertNotNull(engine.session(p));
+    }
+    @Test void inventoryCloseFailureDoesNotPreventAnotherEntryAttempt() {
+        Player p = player();
+        var failure = new IllegalStateException("Inventory unavailable");
+        doThrow(failure).doNothing().when(p).closeInventory();
+        engine.join(p, arena, false);
+        assertFalse(engine.pending(p)); verify(p.getInventory(), never()).clear();
+        assertTrue(engine.matches.isEmpty());
+        verify(plugin).failure(eq(p), contains("Join cancelled"), same(failure));
+        engine.join(p, arena, false);
+        assertNotNull(engine.session(p));
+    }
     @Test void checkpointsAreOrderedPersistedAndResumed() throws Exception {
         Player p = player(); arena.checkpoints.put("one", new Location(world, 3, 65, 3)); arena.checkpoints.put("two", new Location(world, 5, 65, 5));
         engine.join(p, arena, false); engine.checkpoint(p, "two"); assertNull(engine.session(p).checkpoint);
