@@ -221,6 +221,49 @@ class GameEngineTest {
         var event = mock(org.bukkit.event.player.PlayerTeleportEvent.class); when(event.getPlayer()).thenReturn(p);
         new GameListener(plugin).teleport(event); verify(event).setCancelled(true); verify(plugin).sync(any(Runnable.class));
     }
+    @Test void deferredTeleportsAndRespawnCannotAffectAReplacementSession() {
+        Player p = player(); engine.join(p, arena, false);
+        List<Runnable> tasks = new ArrayList<>();
+        doAnswer(call -> { tasks.add(call.getArgument(0)); return null; }).when(plugin).sync(any());
+        GameListener listener = new GameListener(plugin);
+        var teleport = mock(org.bukkit.event.player.PlayerTeleportEvent.class); when(teleport.getPlayer()).thenReturn(p);
+        var portal = mock(org.bukkit.event.player.PlayerPortalEvent.class); when(portal.getPlayer()).thenReturn(p);
+        var respawn = mock(org.bukkit.event.player.PlayerRespawnEvent.class); when(respawn.getPlayer()).thenReturn(p);
+        listener.respawn(respawn); listener.teleport(teleport); listener.portal(portal);
+        verify(teleport).setCancelled(true); verify(portal).setCancelled(true);
+        assertEquals(3, tasks.size());
+        engine.leave(p); engine.join(p, arena, false);
+        Session replacement = engine.session(p);
+        clearInvocations(p, p.getInventory());
+        tasks.forEach(Runnable::run);
+        assertSame(replacement, engine.session(p));
+        verify(p.getInventory(), never()).clear();
+        verify(p, never()).saveData();
+    }
+    @Test void deferredLeaveStillRestoresTheOriginalSession() {
+        Player p = player(); engine.join(p, arena, false);
+        var event = mock(org.bukkit.event.player.PlayerTeleportEvent.class); when(event.getPlayer()).thenReturn(p);
+        new GameListener(plugin).teleport(event);
+        var task = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+        verify(plugin).sync(task.capture());
+        task.getValue().run();
+        assertFalse(engine.pending(p));
+        verify(p).saveData();
+    }
+    @Test void scheduledLoginRecoveryDoesNotRestoreAnOldConnection() {
+        Player p = player(); engine.join(p, arena, false);
+        plugin.engine = new GameEngine(plugin, store);
+        var event = mock(org.bukkit.event.player.PlayerJoinEvent.class); when(event.getPlayer()).thenReturn(p);
+        new GameListener(plugin).join(event);
+        var task = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+        verify(plugin).sync(task.capture());
+        Player replacement = mock(Player.class);
+        UUID id = p.getUniqueId();
+        bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(replacement);
+        task.getValue().run();
+        verify(p, never()).saveData();
+        assertTrue(engine.recovery(id).exists());
+    }
     @Test void gameCommandsCannotEscapeThroughOtherPlugins() {
         Player p = player(); engine.join(p, arena, false);
         var event = mock(org.bukkit.event.player.PlayerCommandPreprocessEvent.class); when(event.getPlayer()).thenReturn(p); when(event.getMessage()).thenReturn("/minecraft:give Player diamond 64");

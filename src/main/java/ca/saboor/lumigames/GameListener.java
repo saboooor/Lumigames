@@ -24,14 +24,24 @@ final class GameListener implements Listener {
         return a != null && b != null && Objects.equals(a.getWorld(), b.getWorld()) && a.getBlockX() == b.getBlockX() && a.getBlockY() == b.getBlockY() && a.getBlockZ() == b.getBlockZ();
     }
     boolean near(Location a, Location b) { return a != null && b != null && Objects.equals(a.getWorld(), b.getWorld()) && a.distanceSquared(b) < 3; }
-    @EventHandler public void join(PlayerJoinEvent e) { plugin.sync(() -> engine.recover(e.getPlayer())); }
+    private void nextTick(Player p, Runnable action) {
+        Session expected = engine.session(p);
+        plugin.sync(() -> {
+            // A reconnect can reuse the UUID, and a new game can reuse the same Player.
+            if (Bukkit.getPlayer(p.getUniqueId()) == p && engine.session(p) == expected) action.run();
+        });
+    }
+    @EventHandler public void join(PlayerJoinEvent e) {
+        Player p = e.getPlayer();
+        nextTick(p, () -> engine.recover(p));
+    }
     @EventHandler public void quit(PlayerQuitEvent e) { plugin.menus.views.remove(e.getPlayer().getUniqueId()); engine.disconnect(e.getPlayer()); }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void teleport(PlayerTeleportEvent e) {
-        if (engine.internalTeleport.contains(e.getPlayer().getUniqueId())) return;
-        Session s = engine.session(e.getPlayer());
-        if (s != null) { e.setCancelled(true); plugin.sync(() -> engine.leave(e.getPlayer())); }
-        else if (arena(e.getTo()) != null && !e.getPlayer().hasPermission("lumigames.admin")) e.setCancelled(true);
+        Player p = e.getPlayer();
+        if (engine.internalTeleport.contains(p.getUniqueId())) return;
+        if (engine.pending(p)) { e.setCancelled(true); nextTick(p, () -> engine.leave(p)); }
+        else if (e.getTo() != null && arena(e.getTo()) != null && !p.hasPermission("lumigames.admin")) e.setCancelled(true);
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void move(PlayerMoveEvent e) {
@@ -103,15 +113,14 @@ final class GameListener implements Listener {
     }
     @EventHandler(priority = EventPriority.HIGHEST)
     public void respawn(PlayerRespawnEvent e) {
-        Session s = engine.session(e.getPlayer());
+        Player p = e.getPlayer(); Session s = engine.session(p);
         if (s != null) {
             Location l = s.restoring ? s.returnLocation : s.spectator ? (s.arena.spectator == null ? s.arena.start : s.arena.spectator) : engine.spawn(s);
             if (l != null && l.getWorld() != null) e.setRespawnLocation(l);
         }
-        plugin.sync(() -> {
-            Player p = e.getPlayer(); Session current = engine.session(p);
-            if (current == null || current.restoring) engine.recover(p);
-            else engine.prepare(p, current, current.spectator);
+        nextTick(p, () -> {
+            if (s == null || s.restoring) engine.recover(p);
+            else engine.prepare(p, s, s.spectator);
         });
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -205,7 +214,7 @@ final class GameListener implements Listener {
     @EventHandler(ignoreCancelled = true) public void drag(InventoryDragEvent e) { if (e.getWhoClicked() instanceof Player p && engine.pending(p)) e.setCancelled(true); }
     @EventHandler(ignoreCancelled = true) public void bucket(PlayerBucketEmptyEvent e) { if (engine.pending(e.getPlayer()) || arena(e.getBlock().getLocation()) != null) e.setCancelled(true); }
     @EventHandler(ignoreCancelled = true) public void bucketFill(PlayerBucketFillEvent e) { if (engine.pending(e.getPlayer()) || arena(e.getBlock().getLocation()) != null) e.setCancelled(true); }
-    @EventHandler(ignoreCancelled = true) public void portal(PlayerPortalEvent e) { if (engine.pending(e.getPlayer())) { e.setCancelled(true); plugin.sync(() -> engine.leave(e.getPlayer())); } }
+    @EventHandler(ignoreCancelled = true) public void portal(PlayerPortalEvent e) { teleport(e); }
     @EventHandler(ignoreCancelled = true) public void entityInteract(PlayerInteractEntityEvent e) { if (engine.pending(e.getPlayer()) || arena(e.getRightClicked().getLocation()) != null) e.setCancelled(true); }
     @EventHandler(ignoreCancelled = true) public void armorStand(PlayerArmorStandManipulateEvent e) { if (engine.pending(e.getPlayer()) || arena(e.getRightClicked().getLocation()) != null) e.setCancelled(true); }
     @EventHandler(ignoreCancelled = true) public void entityDamage(EntityDamageByEntityEvent e) { Player p = attacker(e.getDamager()); if (!(e.getEntity() instanceof Player) && (arena(e.getEntity().getLocation()) != null || p != null && engine.pending(p))) e.setCancelled(true); }
@@ -216,7 +225,7 @@ final class GameListener implements Listener {
         e.getEntity().getPersistentDataContainer().set(PROJECTILE_ARENA, org.bukkit.persistence.PersistentDataType.STRING, s.arena.id);
         if (s.arena.infiniteAmmo && (e.getEntity() instanceof Snowball || e.getEntity() instanceof Egg)) {
             Material type = e.getEntity() instanceof Snowball ? Material.SNOWBALL : Material.EGG;
-            plugin.sync(() -> { if (engine.session(p) == s && engine.active(s)) p.getInventory().addItem(new org.bukkit.inventory.ItemStack(type)); });
+            nextTick(p, () -> { if (engine.active(s)) p.getInventory().addItem(new org.bukkit.inventory.ItemStack(type)); });
         }
     }
     @EventHandler(ignoreCancelled = true) public void splash(PotionSplashEvent e) { for (LivingEntity entity : e.getAffectedEntities()) if (entity instanceof Player p && engine.pending(p)) e.setIntensity(entity, 0); }
