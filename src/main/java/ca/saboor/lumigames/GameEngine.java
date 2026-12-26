@@ -43,6 +43,8 @@ final class GameEngine {
         if (session(p) != null || recovery(p.getUniqueId()).exists()) { plugin.error(p, "Leave your current game or finish recovery first."); return; }
         if (p.isDead() || p.isInsideVehicle() || !p.getPassengers().isEmpty()) { plugin.error(p, "Respawn and leave your vehicle before joining."); return; }
         if (!a.enabled || !a.problems().isEmpty()) { plugin.error(p, "This arena is unavailable or needs setup."); return; }
+        Match current = matches.get(a.id);
+        if (current != null && current.phase == Match.Phase.ENDING) { plugin.error(p, "This match is ending. Please try again."); return; }
         if (journals.containsKey(a.id) && journals.get(a.id).pending() && !matches.containsKey(a.id)) { plugin.error(p, "Arena rollback is pending. Ask an administrator to load its world and recover it."); return; }
         Match m = match(a);
         long count = m.players.stream().map(sessions::get).filter(Objects::nonNull).filter(s -> !s.spectator).count();
@@ -144,7 +146,8 @@ final class GameEngine {
         sessions.remove(p.getUniqueId()); // The on-disk journal survives failed restores.
     }
     void cleanup(Match m) {
-        matches.remove(m.arena.id);
+        // The last leave may already have cleaned up before a reward started a new match.
+        if (!matches.remove(m.arena.id, m)) return;
         BlockJournal journal = journals.get(m.arena.id);
         if (journal != null) try { if (!journal.restore()) plugin.getLogger().warning("Rollback awaits a world for " + m.arena.id); }
         catch (Exception e) { plugin.getLogger().log(java.util.logging.Level.SEVERE, "Rollback failed for " + m.arena.id, e); }
@@ -242,14 +245,17 @@ final class GameEngine {
         for (String command : s.arena.rewards) Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.replace("{player}", p.getName()).replace("{uuid}", s.player.toString()).replace("{arena}", s.arena.id));
     }
     void end(Match m, Set<UUID> winners) {
-        // Mark finished before leave callbacks; all participants are restored, including spectators.
-        m.phase = Match.Phase.WAITING;
-        List<Session> all = m.players.stream().map(sessions::get).filter(Objects::nonNull).toList();
-        for (Session s : all) {
-            Player p = Bukkit.getPlayer(s.player); if (p == null) continue;
-            if (winners.contains(s.player)) win(s); else { plugin.message(p, "Match ended."); leave(p); }
-        }
-        cleanup(m);
+        if (matches.get(m.arena.id) != m || m.phase == Match.Phase.ENDING) return;
+        m.phase = Match.Phase.ENDING;
+        try {
+            List<Session> all = m.players.stream().map(sessions::get).filter(Objects::nonNull).toList();
+            for (Session s : all) {
+                // A synchronous reward or teleport callback may have already moved this player.
+                Player p = Bukkit.getPlayer(s.player); if (p == null || session(p) != s) continue;
+                if (winners.contains(s.player)) win(s); else { plugin.message(p, "Match ended."); leave(p); }
+            }
+            cleanup(m);
+        } finally { m.phase = Match.Phase.WAITING; }
     }
     void timeout(Match m) {
         List<Session> active = players(m);

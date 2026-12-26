@@ -337,6 +337,63 @@ class GameEngineTest {
         engine.session(p).previousElapsed = 100000000; engine.tick(); assertNotNull(engine.session(p));
         engine.finish(p); assertNull(engine.session(p)); assertEquals(1, store.stat(p.getUniqueId(), arena.id, "wins"));
     }
+    @Test void rewardCannotJoinAnArenaWhileItsOtherParticipantsAreLeaving() {
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start;
+        Player winner = player(), opponent = player(), newcomer = player();
+        engine.join(winner, arena, false); engine.join(opponent, arena, false);
+        Match match = engine.match(arena); engine.start(match);
+        arena.rewards.add("queue");
+        var console = mock(org.bukkit.command.ConsoleCommandSender.class);
+        bukkit.when(Bukkit::getConsoleSender).thenReturn(console);
+        bukkit.when(() -> Bukkit.dispatchCommand(console, "queue")).thenAnswer(call -> {
+            engine.join(newcomer, arena, false);
+            assertNull(engine.session(newcomer));
+            assertFalse(engine.recovery(newcomer.getUniqueId()).exists());
+            return true;
+        });
+        engine.end(match, Set.of(winner.getUniqueId()));
+        bukkit.verify(() -> Bukkit.dispatchCommand(console, "queue"));
+        assertTrue(engine.matches.isEmpty()); assertTrue(engine.sessions.isEmpty());
+        engine.join(newcomer, arena, false);
+        assertTrue(engine.matches.get(arena.id).players.contains(newcomer.getUniqueId()));
+    }
+    @Test void rewardMovingAnOpponentCannotMakeTheOldMatchEndTheirNewSession() {
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start;
+        Arena other = new Arena("other", Arena.Mode.SOLO); other.enabled = true;
+        other.corner1 = new Location(world, 60, 0, 60); other.corner2 = new Location(world, 80, 100, 80);
+        other.start = new Location(world, 70, 65, 70); store.arenas.put(other.id, other);
+        Player winner = player(), opponent = player();
+        engine.join(winner, arena, false); engine.join(opponent, arena, false);
+        Match old = engine.match(arena); engine.start(old); arena.rewards.add("transfer");
+        var console = mock(org.bukkit.command.ConsoleCommandSender.class);
+        bukkit.when(Bukkit::getConsoleSender).thenReturn(console);
+        bukkit.when(() -> Bukkit.dispatchCommand(console, "transfer")).thenAnswer(call -> {
+            engine.leave(opponent); engine.join(opponent, other, false); return true;
+        });
+        engine.end(old, Set.of(winner.getUniqueId()));
+        assertSame(other, engine.session(opponent).arena);
+        assertTrue(engine.recovery(opponent.getUniqueId()).exists());
+    }
+    @Test void finishingTheOldMatchCannotRemoveAReplacementOrRollBackTwice() throws Exception {
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start;
+        Player first = player(), winner = player();
+        engine.join(first, arena, false); engine.join(winner, arena, false);
+        Match old = engine.match(arena); engine.start(old);
+        BlockJournal journal = mock(BlockJournal.class);
+        when(journal.restore()).thenReturn(true); engine.journals.put(arena.id, journal);
+        arena.rewards.add("queue");
+        var console = mock(org.bukkit.command.ConsoleCommandSender.class);
+        bukkit.when(Bukkit::getConsoleSender).thenReturn(console);
+        bukkit.when(() -> Bukkit.dispatchCommand(console, "queue")).thenAnswer(call -> {
+            engine.join(winner, arena, false); return true;
+        });
+        engine.end(old, Set.of(winner.getUniqueId()));
+        Match next = engine.matches.get(arena.id);
+        assertNotNull(next); assertNotSame(old, next); assertNotNull(engine.session(winner));
+        assertTrue(next.players.contains(winner.getUniqueId()));
+        engine.end(old, Set.of());
+        assertSame(next, engine.matches.get(arena.id)); verify(journal).restore();
+    }
     @Test void unlimitedMultiplayerStillEndsOnWinningScore() {
         arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start; arena.duration = 0; arena.target = 1;
         Player a = player(), b = player(); engine.join(a, arena, false); engine.join(b, arena, false); Match m = engine.match(arena); engine.start(m);
