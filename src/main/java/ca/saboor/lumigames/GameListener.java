@@ -189,7 +189,7 @@ final class GameListener implements Listener {
             case "revert" -> engine.revert(p);
             case "loadout" -> { if (!engine.running(s)) engine.prepare(p, s, s.spectator); }
             case "team" -> plugin.commands.team(p, plain(sign.line(3)));
-            case "score" -> { if (a.mode == Arena.Mode.CUSTOM && engine.active(s) && s.treasures.add(sign.getLocation().hashCode())) engine.score(s, 1); }
+            case "score" -> { if (a.mode == Arena.Mode.CUSTOM && engine.active(s) && s.scoredSigns.add(sign.getLocation())) engine.score(s, 1); }
             default -> plugin.menus.detail(p, a);
         }
     }

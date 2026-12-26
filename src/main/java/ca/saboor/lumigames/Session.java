@@ -15,6 +15,7 @@ final class Session {
     long finishTime;
     Location returnLocation, checkpointSpawn;
     final Set<Integer> treasures = new HashSet<>();
+    final Set<Location> scoredSigns = new HashSet<>();
     Session(UUID player, Arena arena, PlayerSnapshot snapshot) {
         this.player = player; this.arena = arena; this.snapshot = snapshot; lives = arena.lives;
         returnLocation = arena.exit == null ? snapshot.location().clone() : arena.exit.clone();
