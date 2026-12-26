@@ -19,6 +19,8 @@ final class GameEngine {
     final Map<String, Match> matches = new HashMap<>();
     final Map<String, BlockJournal> journals = new HashMap<>();
     final Set<UUID> internalTeleport = new HashSet<>();
+    private record LoginRecovery(PlayerSnapshot snapshot, Location destination) {}
+    private final Map<UUID, LoginRecovery> loginRetries = new HashMap<>();
     GameEngine(Lumigames plugin, Store store) { this.plugin = plugin; this.store = store; }
     File recovery(UUID id) { return store.file("recovery/" + id + ".yml"); }
     Session session(Player p) { return sessions.get(p.getUniqueId()); }
@@ -119,28 +121,39 @@ final class GameEngine {
     }
     boolean restore(Player p, PlayerSnapshot snapshot, Location destination) {
         if (p.isDead()) return false;
-        if (destination == null || destination.getWorld() == null) {
-            plugin.error(p, "Your return world is unavailable. Your saved inventory is safe; recovery will retry."); return false;
-        }
-        if (!teleport(p, destination)) { plugin.error(p, "Return teleport was blocked. Recovery will retry."); return false; }
         try {
+            if (destination == null || destination.getWorld() == null) {
+                plugin.error(p, "Your return world is unavailable. Your saved inventory is safe; recovery will retry."); return false;
+            }
+            if (!teleport(p, destination)) { plugin.error(p, "Return teleport was blocked. Recovery will retry."); return false; }
             snapshot.restore(p); p.saveData();
             Files.deleteIfExists(recovery(p.getUniqueId()).toPath()); return true;
         } catch (Exception e) { plugin.failure(p, "Recovery is pending; your saved state has been kept", e); return false; }
     }
     void recover(Player p) {
         if (session(p) != null) { if (session(p).restoring) leave(p); return; }
-        File f = recovery(p.getUniqueId()); if (!f.exists() || p.isDead()) return;
+        UUID id = p.getUniqueId();
+        loginRetries.remove(id);
+        File f = recovery(id); if (!f.exists()) return;
         try {
             var yaml = DataFiles.read(f);
             PlayerSnapshot snapshot = PlayerSnapshot.load(Objects.requireNonNull(yaml.getConfigurationSection("snapshot")));
             Location destination = yaml.getLocation("return", snapshot.location());
-            if (restore(p, snapshot, destination)) plugin.message(p, "Recovered your saved state from a previous minigame.");
+            // A reconnect has no live Session. Retry only a validated snapshot, without rereading YAML every tick.
+            loginRetries.put(id, new LoginRecovery(snapshot, destination));
+            restoreLogin(p, loginRetries.get(id));
         } catch (Exception e) { plugin.failure(p, "Could not read your recovery file. Ask an administrator; it has been preserved", e); }
+    }
+    private void restoreLogin(Player p, LoginRecovery saved) {
+        if (restore(p, saved.snapshot(), saved.destination())) {
+            loginRetries.remove(p.getUniqueId());
+            plugin.message(p, "Recovered your saved state from a previous minigame.");
+        }
     }
     boolean pending(Player p) { return session(p) != null || recovery(p.getUniqueId()).exists(); }
     void disconnect(Player p) {
         leave(p);
+        loginRetries.remove(p.getUniqueId());
         sessions.remove(p.getUniqueId()); // The on-disk journal survives failed restores.
     }
     void cleanup(Match m) {
@@ -153,6 +166,11 @@ final class GameEngine {
         return m.players.stream().map(sessions::get).filter(Objects::nonNull).filter(s -> !s.spectator && !s.eliminated && !s.restoring).toList();
     }
     void tick() {
+        for (UUID id : List.copyOf(loginRetries.keySet())) {
+            Player p = Bukkit.getPlayer(id);
+            if (p == null || sessions.containsKey(id) || !recovery(id).exists()) loginRetries.remove(id);
+            else restoreLogin(p, loginRetries.get(id));
+        }
         for (Match m : List.copyOf(matches.values())) {
             if (m.arena.solo()) continue;
             int count = players(m).size();
