@@ -278,6 +278,20 @@ class GameEngineTest {
         listener.interact(event);
         assertEquals(Set.of(0), engine.session(p).treasures);
     }
+    @Test void arenaEggsCannotSpawnChickensAfterThePlayerLeaves() {
+        var egg = mock(org.bukkit.entity.Egg.class);
+        when(egg.getPersistentDataContainer()).thenReturn(new org.mockbukkit.mockbukkit.persistence.PersistentDataContainerMock());
+        var hatch = mock(com.destroystokyo.paper.event.entity.ThrownEggHatchEvent.class);
+        when(hatch.getEgg()).thenReturn(egg);
+        GameListener listener = new GameListener(plugin);
+        listener.eggHatch(hatch); verify(hatch, never()).setHatching(false);
+        Player p = player(); arena.paintball = true; engine.join(p, arena, false);
+        when(egg.getShooter()).thenReturn(p);
+        var launch = mock(org.bukkit.event.entity.ProjectileLaunchEvent.class);
+        when(launch.getEntity()).thenReturn(egg); listener.projectile(launch);
+        engine.leave(p);
+        listener.eggHatch(hatch); verify(hatch).setHatching(false);
+    }
     @Test void restrictItemsInEitherHandAndAllowPaintballProjectiles() {
         Player p = player(); arena.paintball = true; engine.join(p, arena, false);
         var item = mock(org.bukkit.inventory.ItemStack.class);

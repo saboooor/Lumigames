@@ -230,6 +230,10 @@ final class GameListener implements Listener {
         }
     }
     @EventHandler(ignoreCancelled = true) public void splash(PotionSplashEvent e) { for (LivingEntity entity : e.getAffectedEntities()) if (entity instanceof Player p && engine.pending(p)) e.setIntensity(entity, 0); }
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void eggHatch(com.destroystokyo.paper.event.entity.ThrownEggHatchEvent e) {
+        if (e.getEgg().getPersistentDataContainer().has(PROJECTILE_ARENA)) e.setHatching(false);
+    }
     @EventHandler(ignoreCancelled = true) public void cloud(AreaEffectCloudApplyEvent e) { e.getAffectedEntities().removeIf(entity -> entity instanceof Player p && engine.pending(p)); }
     @EventHandler(ignoreCancelled = true) public void bow(EntityShootBowEvent e) { if (e.getEntity() instanceof Player p) { Session s = engine.session(p); if (engine.active(s) && s.arena.infiniteAmmo) e.setConsumeItem(false); } }
     @EventHandler(ignoreCancelled = true) public void explode(EntityExplodeEvent e) { e.blockList().removeIf(b -> arena(b.getLocation()) != null); }
