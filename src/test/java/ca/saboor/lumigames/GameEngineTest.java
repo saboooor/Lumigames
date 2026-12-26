@@ -119,6 +119,24 @@ class GameEngineTest {
         engine.leave(p); engine.join(p, arena, false);
         assertEquals(2, store.stat(p.getUniqueId(), arena.id, "plays"));
     }
+    @Test void inventoryCloseCannotOverbookTheLastSlot() {
+        arena.maxPlayers = 1;
+        Player first = player(), other = player();
+        doAnswer(call -> { engine.join(other, arena, false); return null; }).when(first).closeInventory();
+        engine.join(first, arena, false);
+        assertNotNull(engine.session(other));
+        assertFalse(engine.pending(first)); verify(first.getInventory(), never()).clear();
+        assertEquals(1, engine.players(engine.match(arena)).size());
+    }
+    @Test void inventoryCloseCannotJoinAMatchThatJustEnded() {
+        Player first = player(), other = player();
+        engine.join(first, arena, false);
+        Match old = engine.match(arena);
+        doAnswer(call -> { engine.end(old, Set.of()); return null; }).when(other).closeInventory();
+        engine.join(other, arena, false);
+        assertFalse(engine.pending(other)); assertTrue(engine.matches.isEmpty());
+        verify(other.getInventory(), never()).clear();
+    }
     @Test void inventoryCloseDisconnectAbortsEntryWithoutLockingFutureJoins() {
         Player p = player();
         doAnswer(call -> { when(p.isOnline()).thenReturn(false); return null; }).doNothing().when(p).closeInventory();
