@@ -198,6 +198,46 @@ class GameEngineTest {
         Player p = player(); arena.requirePermission = true; when(p.hasPermission("lumigames.arena.parkour")).thenReturn(false);
         engine.join(p, arena, false); assertNull(engine.session(p)); assertFalse(engine.recovery(p.getUniqueId()).exists());
     }
+    org.bukkit.block.Sign gameSign(String action, String value) {
+        var sign = mock(org.mockbukkit.mockbukkit.block.state.SignStateMock.class);
+        when(sign.line(1)).thenReturn(net.kyori.adventure.text.Component.text(action));
+        when(sign.line(2)).thenReturn(net.kyori.adventure.text.Component.text(arena.id));
+        when(sign.line(3)).thenReturn(net.kyori.adventure.text.Component.text(value));
+        return sign;
+    }
+    @Test void invalidTeamSignReportsAnErrorAndKeepsThePlayersTeam() {
+        plugin.commands = new GameCommands(plugin);
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start;
+        arena.teams = true; arena.redSpawn = arena.start; arena.blueSpawn = arena.start;
+        Player p = player(); engine.join(p, arena, false); String team = engine.session(p).team;
+        GameListener listener = new GameListener(plugin);
+        listener.useSign(p, gameSign("team", "green"));
+        verify(plugin).error(p, "Choose red or blue.");
+        assertEquals(team, engine.session(p).team);
+    }
+    @Test void loadoutSignOnlyRefreshesEligibleLobbyPlayers() {
+        plugin.commands = new GameCommands(plugin);
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start;
+        Player p = player(), spectator = player(); engine.join(p, arena, false); engine.join(spectator, arena, true);
+        var sign = gameSign("loadout", ""); GameListener listener = new GameListener(plugin);
+        clearInvocations(p.getInventory(), spectator.getInventory());
+        listener.useSign(p, sign); listener.useSign(spectator, sign);
+        verify(p.getInventory()).clear(); verify(spectator.getInventory(), never()).clear();
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.leave(p); clearInvocations(p.getInventory());
+        assertTrue(engine.session(p).restoring);
+        listener.useSign(p, sign); verify(p.getInventory(), never()).clear();
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        listener.useSign(p, gameSign("leave", "")); assertFalse(engine.pending(p));
+    }
+    @Test void revokedPlayPermissionStopsSignActionsButAllowsLeaving() {
+        plugin.commands = new GameCommands(plugin);
+        Player p = player(); engine.join(p, arena, false);
+        when(p.hasPermission("lumigames.play")).thenReturn(false);
+        GameListener listener = new GameListener(plugin); listener.useSign(p, gameSign("finish", ""));
+        assertNotNull(engine.session(p)); assertEquals(0, store.stat(p.getUniqueId(), arena.id, "wins"));
+        listener.useSign(p, gameSign("quit", "")); assertFalse(engine.pending(p));
+    }
     @Test void invalidSnapshotIsKeptInsteadOfRestoringAnEmptyInventory() throws Exception {
         Player p = player(); var yaml = new YamlConfiguration(); yaml.createSection("snapshot").set("location", p.getLocation());
         DataFiles.save(yaml, engine.recovery(p.getUniqueId()));
