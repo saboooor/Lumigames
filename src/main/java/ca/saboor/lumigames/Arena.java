@@ -26,13 +26,15 @@ final class Arena {
         this.id = id; this.name = id; this.mode = mode;
         if (mode == Mode.SOLO || mode == Mode.TREASURE) minPlayers = 1;
         pvp = switch (mode) { case KILLS, LIVES, CTF, INFECTION, JUGGERNAUT -> true; default -> false; };
-        teams = mode == Mode.CTF || mode == Mode.INFECTION;
+        teams = requiresTeams();
         breakBlocks = mode == Mode.SPLEEF;
     }
     static boolean validId(String value) { return value != null && value.matches("[a-z0-9_-]{1,32}"); }
     boolean timed() { return duration > 0; }
     String timeLimitLabel() { return timed() ? duration + "s time limit" : "No time limit"; }
     boolean solo() { return mode == Mode.SOLO || mode == Mode.TREASURE; }
+    boolean requiresTeams() { return mode == Mode.CTF || mode == Mode.INFECTION; }
+    boolean allowsLateJoin() { return mode != Mode.RACE && mode != Mode.LIVES && mode != Mode.SPLEEF && mode != Mode.INFECTION; }
     boolean inside(Location l) {
         if (corner1 == null || corner2 == null || l.getWorld() == null || !l.getWorld().equals(corner1.getWorld())) return false;
         return l.getX() >= Math.min(corner1.getBlockX(), corner2.getBlockX()) && l.getX() < Math.max(corner1.getBlockX(), corner2.getBlockX()) + 1
@@ -69,7 +71,8 @@ final class Arena {
         if (!solo() && minPlayers < 2) errors.add("Multiplayer games require at least two players.");
         if (spectator != null && !inside(spectator)) errors.add("Spectator spawn must be inside the arena.");
         if (exit != null && inside(exit)) errors.add("Exit must be outside the arena.");
-        if (lateJoin && (mode == Mode.INFECTION || mode == Mode.LIVES || mode == Mode.SPLEEF || mode == Mode.RACE)) errors.add("Late joining is incompatible with this mode.");
+        if (!teams && requiresTeams()) errors.add("Teams are required for this mode.");
+        if (lateJoin && !allowsLateJoin()) errors.add("Late joining is incompatible with this mode.");
         if (!solo() && (lobby == null || !inside(lobby))) errors.add("Set a lobby inside the arena.");
         if (teams && (redSpawn == null || blueSpawn == null || !inside(redSpawn) || !inside(blueSpawn))) errors.add("Set red and blue spawns inside the arena.");
         if (mode == Mode.CTF && (redFlag == null || blueFlag == null || !inside(redFlag) || !inside(blueFlag))) errors.add("Set red and blue flags inside the arena.");

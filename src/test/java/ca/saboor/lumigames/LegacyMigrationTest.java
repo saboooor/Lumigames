@@ -196,6 +196,15 @@ class LegacyMigrationTest {
         commands.onCommand(player, null, "lg", new String[]{"admin", "migrate", "apply"});
         verify(player).sendMessage("Migration failed: You cannot migrate arenas."); assertFalse(Files.exists(dir.resolve("Lumigames")));
     }
+    @Test void migrationKeepsLateJoinOnlyForCompatibleModes() {
+        LegacyMigration migration = new LegacyMigration(store);
+        for (String mechanic : List.of("kills", "lives", "infection")) {
+            List<String> notes = new ArrayList<>();
+            Arena a = migration.convert("old", Map.of("type", "MULTIPLAYER", "scoretype", mechanic, "latejoin", true), Map.of(), notes);
+            assertEquals(mechanic.equals("kills"), a.lateJoin);
+            assertEquals(!a.lateJoin, notes.stream().anyMatch(note -> note.contains("Late joining disabled")));
+        }
+    }
     @Test void modeMappingSupportsLegacyPresets() {
         List<String> notes = new ArrayList<>();
         assertEquals(Arena.Mode.SOLO, LegacyMigration.mode(Map.of("type", "SINGLEPLAYER"), notes));

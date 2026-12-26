@@ -288,7 +288,11 @@ final class GameCommands implements CommandExecutor, TabCompleter {
             case "countdown" -> a.countdown = integer(value, 0, 300);
             case "lives" -> a.lives = integer(value, 1, 100);
             case "target" -> a.target = integer(value, 1, 10000);
-            case "teams" -> { if (a.mode == Arena.Mode.CTF || a.mode == Arena.Mode.INFECTION) throw new IllegalArgumentException("Teams are required for this mode."); a.teams = bool(value); }
+            case "teams" -> {
+                boolean enabled = bool(value);
+                if (!enabled && a.requiresTeams()) throw new IllegalArgumentException("Teams are required for this mode.");
+                a.teams = enabled;
+            }
             case "pvp" -> a.pvp = bool(value);
             case "flight" -> a.flight = bool(value);
             case "paintball" -> a.paintball = bool(value);
@@ -296,7 +300,11 @@ final class GameCommands implements CommandExecutor, TabCompleter {
             case "require-permission" -> a.requirePermission = bool(value);
             case "break-blocks" -> a.breakBlocks = bool(value);
             case "place-blocks" -> a.placeBlocks = bool(value);
-            case "late-join" -> { if (a.mode == Arena.Mode.INFECTION || a.mode == Arena.Mode.LIVES || a.mode == Arena.Mode.SPLEEF || a.mode == Arena.Mode.RACE) throw new IllegalArgumentException("Late joins would bypass this mode's objective."); a.lateJoin = bool(value); }
+            case "late-join" -> {
+                boolean enabled = bool(value);
+                if (enabled && !a.allowsLateJoin()) throw new IllegalArgumentException("Late joins would bypass this mode's objective.");
+                a.lateJoin = enabled;
+            }
             default -> throw new IllegalArgumentException("Unknown option.");
         }
     }
