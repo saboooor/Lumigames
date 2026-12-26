@@ -13,6 +13,8 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.title.Title;
 
 final class GameEngine {
+    private record PendingWin(Arena arena, long finishTime) {}
+    private final Map<UUID, PendingWin> disconnectedWins = new HashMap<>();
     final Lumigames plugin;
     final Store store;
     final Map<UUID, Session> sessions = new HashMap<>();
@@ -32,6 +34,7 @@ final class GameEngine {
         finally { internalTeleport.remove(p.getUniqueId()); }
     }
     void journal(Session s) throws IOException {
+        disconnectedWins.remove(s.player);
         var yaml = new YamlConfiguration();
         yaml.set("arena", s.arena.id); yaml.set("return", s.returnLocation); s.snapshot.save(yaml.createSection("snapshot"));
         DataFiles.save(yaml, recovery(s.player));
@@ -134,12 +137,25 @@ final class GameEngine {
         try {
             var yaml = DataFiles.read(f);
             PlayerSnapshot snapshot = PlayerSnapshot.load(Objects.requireNonNull(yaml.getConfigurationSection("snapshot")));
+            PendingWin win = disconnectedWins.remove(p.getUniqueId());
+            if (win != null && store.arenas.get(yaml.getString("arena")) == win.arena()) {
+                Session s = new Session(p.getUniqueId(), win.arena(), snapshot);
+                s.returnLocation = yaml.getLocation("return", snapshot.location());
+                s.restoring = true; s.pendingWin = true; s.finishTime = win.finishTime();
+                sessions.put(s.player, s);
+                leave(p);
+                return;
+            }
+            if (win != null) plugin.getLogger().warning("Arena changed before recovery. Withheld pending win for " + p.getUniqueId() + " in " + win.arena().id);
             Location destination = yaml.getLocation("return", snapshot.location());
             if (restore(p, snapshot, destination)) plugin.message(p, "Recovered your saved state from a previous minigame.");
         } catch (Exception e) { plugin.failure(p, "Could not read your recovery file. Ask an administrator; it has been preserved", e); }
     }
     boolean pending(Player p) { return session(p) != null || recovery(p.getUniqueId()).exists(); }
     void disconnect(Player p) {
+        // Keep only the result. Reload the original inventory from the journal at login.
+        Session s = session(p);
+        if (s != null && s.pendingWin) disconnectedWins.put(s.player, new PendingWin(s.arena, s.finishTime));
         leave(p);
         sessions.remove(p.getUniqueId()); // The on-disk journal survives failed restores.
     }
@@ -236,6 +252,7 @@ final class GameEngine {
         leave(p);
     }
     void completeWin(Player p, Session s) {
+        disconnectedWins.remove(s.player);
         try { store.win(s.player, s.arena.id, s.finishTime); }
         catch (IOException e) { plugin.failure(p, "Could not save your result; rewards were withheld", e); return; }
         plugin.message(p, "You won " + s.arena.name + " in " + s.finishTime / 1000.0 + "s!");
