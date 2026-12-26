@@ -3,6 +3,7 @@ package ca.saboor.lumigames;
 import java.time.Duration;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.*;
 import io.papermc.paper.registry.data.dialog.action.DialogAction;
@@ -14,10 +15,12 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.object.ObjectContents;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.entity.Player;
 
 /** Native, paginated Lumi-style menus. Each opening invalidates older callbacks. */
 final class Menus {
+    private static final int PAGE_SIZE = 10;
     final Lumigames plugin;
     final Map<UUID, UUID> views = new HashMap<>();
     record Button(String icon, String label, String description, Runnable action) {}
@@ -46,6 +49,13 @@ final class Menus {
     }
     Arena fresh(String id) { return plugin.commands.arena(id); }
     void command(Player p, String args) { p.performCommand("lumigames " + args); }
+    private int pageIndex(int requested, int size) {
+        return Math.clamp(requested, 0, Math.max(0, (size - 1) / PAGE_SIZE));
+    }
+    private void pageButtons(List<Button> buttons, int page, int size, IntConsumer open) {
+        if (page > 0) buttons.add(button("arrow", "Previous", "Previous page", () -> open.accept(page - 1)));
+        if ((page + 1L) * PAGE_SIZE < size) buttons.add(button("arrow", "Next", "Next page", () -> open.accept(page + 1)));
+    }
     void home(Player p, int page) {
         if (!p.hasPermission("lumigames.play")) { plugin.error(p, "You cannot play minigames."); return; }
         Session s = plugin.engine.session(p);
@@ -53,13 +63,12 @@ final class Menus {
         if (plugin.engine.pending(p)) { plugin.engine.recover(p); return; }
         List<Arena> all = plugin.store.arenas.values().stream().filter(a -> a.enabled).sorted(Comparator.comparing(a -> a.name)).toList();
         List<Button> buttons = new ArrayList<>();
-        int selected = Math.max(0, Math.min(page, Math.max(0, (all.size() - 1) / 10)));
-        for (Arena a : all.stream().skip(selected * 10L).limit(10).toList()) {
+        int selected = pageIndex(page, all.size());
+        for (Arena a : all.stream().skip((long) selected * PAGE_SIZE).limit(PAGE_SIZE).toList()) {
             Match m = plugin.engine.matches.get(a.id); int count = m == null ? 0 : plugin.engine.players(m).size();
             buttons.add(button("slime_ball", a.name + " · " + count + "/" + a.maxPlayers, a.mode + " · " + a.description, () -> detail(p, fresh(a.id))));
         }
-        if (selected > 0) buttons.add(button("arrow", "Previous", "Previous page", () -> home(p, selected - 1)));
-        if ((selected + 1) * 10 < all.size()) buttons.add(button("arrow", "Next", "Next page", () -> home(p, selected + 1)));
+        pageButtons(buttons, selected, all.size(), next -> home(p, next));
         if (p.hasPermission("lumigames.admin")) buttons.add(button("command_block", "Manage arenas", "Create and configure games", () -> admin(p, 0)));
         show(p, "Lumigames", all.isEmpty() ? "No arenas are available yet." : "Choose your next game. Your inventory is saved before joining. Page " + (selected + 1) + ".", buttons);
     }
@@ -105,13 +114,12 @@ final class Menus {
     void admin(Player p, int page) {
         plugin.commands.adminPermission(p);
         List<Arena> all = new ArrayList<>(plugin.store.arenas.values());
-        int selected = Math.max(0, Math.min(page, Math.max(0, (all.size() - 1) / 10)));
+        int selected = pageIndex(page, all.size());
         List<Button> buttons = new ArrayList<>();
         buttons.add(button("chest", "Migrate Minigames", "Preview import from the old plugin data directory", () -> migration(p)));
         buttons.add(button("emerald", "Create arena", "Choose a game mode", () -> create(p)));
-        for (Arena a : all.stream().skip(selected * 10L).limit(10).toList()) buttons.add(button("map", a.name + (a.enabled ? " · Enabled" : " · Disabled"), "Configure " + a.id, () -> edit(p, fresh(a.id))));
-        if (selected > 0) buttons.add(button("arrow", "Previous", "Previous page", () -> admin(p, selected - 1)));
-        if ((selected + 1) * 10 < all.size()) buttons.add(button("arrow", "Next", "Next page", () -> admin(p, selected + 1)));
+        for (Arena a : all.stream().skip((long) selected * PAGE_SIZE).limit(PAGE_SIZE).toList()) buttons.add(button("map", a.name + (a.enabled ? " · Enabled" : " · Disabled"), "Configure " + a.id, () -> edit(p, fresh(a.id))));
+        pageButtons(buttons, selected, all.size(), next -> admin(p, next));
         buttons.add(button("arrow", "Back", "Return to games", () -> home(p, 0)));
         show(p, "Manage Lumigames", "Set up arenas while disabled. All changes are saved immediately.", buttons);
     }
@@ -146,6 +154,8 @@ final class Menus {
         buttons.add(button("repeater", "Game rules", "Player counts, timers, lives, scoring and protection rules", () -> rules(p, fresh(a.id))));
         buttons.add(button("light_weighted_pressure_plate", "Add checkpoint", "Stand on its checkpoint plate before selecting", () -> input(p, "Add checkpoint", "Checkpoint ID", "checkpoint" + (a.checkpoints.size() + 1), 32, value -> editAction(p, a.id, "checkpoint " + a.id + " " + value))));
         buttons.add(button("stone_pressure_plate", "Link checkpoint plate", "Look at a plate; reuse a checkpoint ID to add another respawn plate for that stage", () -> input(p, "Link checkpoint plate", "Checkpoint ID (existing or new)", "checkpoint" + (a.checkpoints.size() + 1), 32, value -> editAction(p, a.id, "link-checkpoint " + a.id + " " + value))));
+        if (a.mode == Arena.Mode.SOLO || a.mode == Arena.Mode.RACE)
+            buttons.add(button("book", "Browse checkpoints", "View stage order, default spawns and linked plate numbers", () -> checkpoints(p, a.id, 0)));
         buttons.add(button("chest", "Save loadout", "Copy your inventory and armor as the arena loadout", () -> editAction(p, a.id, "loadout " + a.id)));
         buttons.add(button(a.enabled ? "redstone_torch" : "torch", a.enabled ? "Disable arena" : "Enable arena", "Enable only after all setup checks pass", () -> editAction(p, a.id, (a.enabled ? "disable " : "enable ") + a.id)));
         buttons.add(button("barrier", "Stop match", "Return all players and restore arena blocks", () -> editAction(p, a.id, "stop " + a.id)));
@@ -154,6 +164,45 @@ final class Menus {
         show(p, "Manage " + a.name, "ID: " + a.id + " · " + a.mode + "\n" + (a.problems().isEmpty() ? "Setup complete." : String.join("\n", a.problems())) + "\nCheckpoints: " + a.checkpoints.size(), buttons);
     }
     void editAction(Player p, String id, String args) { command(p, "admin " + args); if (plugin.store.arenas.containsKey(id)) edit(p, fresh(id)); }
+    private void checkpoints(Player p, String arenaId, int page) {
+        plugin.commands.adminPermission(p);
+        Arena a = fresh(arenaId);
+        int selected = pageIndex(page, a.checkpoints.size()), offset = selected * PAGE_SIZE;
+        List<Button> buttons = new ArrayList<>();
+        for (String id : a.checkpoints.keySet().stream().skip(offset).limit(PAGE_SIZE).toList()) {
+            int number = offset + buttons.size() + 1;
+            buttons.add(button("map", number + " · " + id, id + " · " + blockPosition(a.checkpoints.get(id)),
+                () -> checkpointPlates(p, arenaId, id, selected, 0)));
+        }
+        pageButtons(buttons, selected, a.checkpoints.size(), next -> checkpoints(p, arenaId, next));
+        buttons.add(button("arrow", "Back", "Arena settings", () -> edit(p, fresh(arenaId))));
+        show(p, "Checkpoints · " + a.name, a.checkpoints.isEmpty() ? "No checkpoints yet." :
+            "Select a stage in course order to see its spawn and linked plates. Page " + (selected + 1) + ".", buttons);
+    }
+    private void checkpointPlates(Player p, String arenaId, String id, int stagePage, int page) {
+        plugin.commands.adminPermission(p);
+        Arena a = fresh(arenaId);
+        if (!a.checkpoints.containsKey(id)) { checkpoints(p, arenaId, stagePage); return; }
+        List<Location> plates = a.checkpointPlates.getOrDefault(id, List.of());
+        int selected = pageIndex(page, plates.size()), offset = selected * PAGE_SIZE;
+        List<String> lines = new ArrayList<>();
+        lines.add("Default spawn · " + blockPosition(a.checkpoints.get(id)));
+        if (!a.checkpointPlates.containsKey(id)) lines.add("Automatic plate detection at the default spawn.");
+        else if (plates.isEmpty()) lines.add("Sign only. No linked plates.");
+        else {
+            lines.add("Plate numbers for /lg admin set-checkpoint");
+            for (int i = offset; i < Math.min(plates.size(), offset + PAGE_SIZE); i++)
+                lines.add("Plate " + (i + 1) + " · " + blockPosition(plates.get(i)));
+        }
+        List<Button> buttons = new ArrayList<>();
+        pageButtons(buttons, selected, plates.size(), next -> checkpointPlates(p, arenaId, id, stagePage, next));
+        buttons.add(button("arrow", "Back", "Checkpoint list", () -> checkpoints(p, arenaId, stagePage)));
+        show(p, a.name + " · " + id, String.join("\n", lines), buttons);
+    }
+    private String blockPosition(Location location) {
+        String world = location.isWorldLoaded() ? location.getWorld().getName() : "Unloaded world";
+        return world + " " + location.getBlockX() + " " + location.getBlockY() + " " + location.getBlockZ();
+    }
     void positions(Player p, Arena a) {
         List<Button> buttons = new ArrayList<>();
         for (String position : GameCommands.POSITIONS) buttons.add(button("compass", position, position.equals("treasure") ? "Add the block you are looking at" : "Save where you are standing", () -> editAction(p, a.id, "set " + a.id + " " + position)));
