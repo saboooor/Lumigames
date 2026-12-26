@@ -106,6 +106,43 @@ class GameEngineTest {
         restarted.tick();
         verify(p, times(1)).saveData();
     }
+    @Test void loginRetryUsesTheReplacementJournalInsteadOfDeletingItWithStaleState() throws Exception {
+        Player p = player(); engine.join(p, arena, false);
+        GameEngine restarted = new GameEngine(plugin, store);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+        restarted.recover(p);
+        var file = restarted.recovery(p.getUniqueId());
+        var corrected = DataFiles.read(file);
+        corrected.set("snapshot.health", 12.0);
+        DataFiles.save(corrected, file);
+        restarted.tick();
+        verify(p).setHealth(12.0); verify(p).saveData();
+        assertFalse(restarted.pending(p));
+    }
+    @Test void loginRetryNeverOverwritesACorruptReplacement() throws Exception {
+        Player p = player(); engine.join(p, arena, false);
+        GameEngine restarted = new GameEngine(plugin, store);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+        restarted.recover(p);
+        var file = restarted.recovery(p.getUniqueId()).toPath();
+        Files.writeString(file, "snapshot: {}");
+        restarted.tick(); restarted.tick();
+        verify(p, never()).saveData();
+        assertEquals("snapshot: {}", Files.readString(file));
+        assertTrue(restarted.pending(p));
+    }
+    @Test void loginSaveCallbackCannotDeleteANewerRecoveryFile() throws Exception {
+        Player p = player(); engine.join(p, arena, false);
+        GameEngine restarted = new GameEngine(plugin, store);
+        var file = restarted.recovery(p.getUniqueId());
+        var corrected = DataFiles.read(file);
+        corrected.set("snapshot.health", 12.0);
+        doAnswer(call -> { DataFiles.save(corrected, file); return null; }).doNothing().when(p).saveData();
+        restarted.recover(p);
+        assertTrue(file.exists());
+        restarted.tick();
+        verify(p).setHealth(12.0); assertFalse(restarted.pending(p));
+    }
     @Test void loginRetryKeepsJournalUntilPlayerSaveSucceeds() {
         Player p = player(); engine.join(p, arena, false);
         GameEngine restarted = new GameEngine(plugin, store);
