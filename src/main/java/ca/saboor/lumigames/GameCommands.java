@@ -182,6 +182,7 @@ final class GameCommands implements CommandExecutor, TabCompleter {
                 }
                 case "disable" -> a.enabled = false;
                 case "set" -> position(p, a, required(args, 2));
+                case "clear-exit" -> a.exit = null;
                 case "checkpoint" -> {
                     String id = required(args, 2); if (!Arena.validId(id)) throw new IllegalArgumentException("Invalid checkpoint ID.");
                     if (!a.inside(p.getLocation())) throw new IllegalArgumentException("Stand inside the arena.");
@@ -302,13 +303,13 @@ final class GameCommands implements CommandExecutor, TabCompleter {
     }
     void help(Player p) { plugin.message(p, "/lg · /lg join <arena> · /lg spectate <arena> · /lg leave · /lg revert · /lg team <red|blue> · /lg stats <arena> · /lg admin"); }
     void adminHelp(Player p) {
-        plugin.message(p, "/lg admin create <id> <mode> · edit <id> · set <id> <position> · checkpoint <id> <name> · link-checkpoint/unlink-checkpoint <id> <name> · set-checkpoint <id> <player> <checkpoint> [plate-number] [teleport] · remove-checkpoint <id> <name> · loadout <id> · option <id> <key> <value> · reward <id> <console command|clear> · enable/disable/start/stop <id> · score <id> <player> <points> · delete <id> confirm · recover · migrate <preview|apply> [source]");
+        plugin.message(p, "/lg admin create <id> <mode> · edit <id> · set <id> <position> · clear-exit <id> · checkpoint <id> <name> · link-checkpoint/unlink-checkpoint <id> <name> · set-checkpoint <id> <player> <checkpoint> [plate-number] [teleport] · remove-checkpoint <id> <name> · loadout <id> · option <id> <key> <value> · reward <id> <console command|clear> · enable/disable/start/stop <id> · score <id> <player> <points> · delete <id> confirm · recover · migrate <preview|apply> [source]");
     }
     @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> values = new ArrayList<>();
         if (args.length == 1) { values.addAll(List.of("join", "leave", "revert", "restart", "list", "info", "stats", "spectate", "team", "loadout", "hint", "help")); if (sender.hasPermission("lumigames.admin")) values.add("admin"); }
         else if (args[0].equals("admin") && sender.hasPermission("lumigames.admin")) {
-            if (args.length == 2) values.addAll(List.of("create", "edit", "set", "checkpoint", "link-checkpoint", "unlink-checkpoint", "set-checkpoint", "remove-checkpoint", "clear-treasures", "loadout", "remove-loadout", "option", "reward", "enable", "disable", "start", "stop", "score", "delete", "recover", "migrate", "help"));
+            if (args.length == 2) values.addAll(List.of("create", "edit", "set", "clear-exit", "checkpoint", "link-checkpoint", "unlink-checkpoint", "set-checkpoint", "remove-checkpoint", "clear-treasures", "loadout", "remove-loadout", "option", "reward", "enable", "disable", "start", "stop", "score", "delete", "recover", "migrate", "help"));
             else if (args.length == 3 && args[1].equals("migrate")) values.addAll(List.of("preview", "apply"));
             else if (args.length == 3) values.addAll(store.arenas.keySet());
             else if (args[1].equals("set-checkpoint") && args.length == 4) Bukkit.getOnlinePlayers().stream().map(Player::getName).forEach(values::add);
