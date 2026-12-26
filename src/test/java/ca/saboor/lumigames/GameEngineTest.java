@@ -367,6 +367,14 @@ class GameEngineTest {
         assertNull(engine.session(p).checkpoint);
         assertEquals(0, engine.session(p).previousElapsed);
         assertEquals(arena.start, engine.spawn(engine.session(p)));
+        engine.leave(p);
+        arena.duration = 0;
+        engine.join(p, arena, false);
+        assertNull(engine.session(p).checkpoint);
+        Store reloaded = new Store(plugin); reloaded.load();
+        assertNull(reloaded.checkpoint(p.getUniqueId(), arena.id));
+        assertNull(reloaded.checkpointSpawn(p.getUniqueId(), arena.id));
+        assertEquals(0, reloaded.elapsed(p.getUniqueId(), arena.id));
     }
     @Test void finishAfterDeadlineCannotWinBetweenTimerTicks() {
         Player p = player(); engine.join(p, arena, false);

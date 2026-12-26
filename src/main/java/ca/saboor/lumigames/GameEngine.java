@@ -103,10 +103,12 @@ final class GameEngine {
     void leave(Player p) {
         Session s = session(p); if (s == null) { recover(p); return; }
         if (!s.restoring) {
-            if (s.arena.mode == Arena.Mode.SOLO && s.checkpoint != null) {
+            // A fresh attempt may have ignored an expired save and left before reaching a new checkpoint.
+            if (s.arena.mode == Arena.Mode.SOLO
+                && (s.checkpoint != null || s.arena.expired(store.elapsed(s.player, s.arena.id)))) {
                 long elapsed = s.pendingWin ? s.finishTime : s.elapsed();
                 try {
-                    if (s.arena.expired(elapsed)) store.checkpoint(s.player, s.arena.id, null, 0);
+                    if (s.checkpoint == null || s.arena.expired(elapsed)) store.checkpoint(s.player, s.arena.id, null, 0);
                     else store.checkpoint(s.player, s.arena.id, s.checkpoint, s.checkpointSpawn, elapsed);
                 }
                 catch (IOException e) { plugin.failure(p, "Could not update checkpoint time", e); }
