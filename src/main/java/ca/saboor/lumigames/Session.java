@@ -12,6 +12,7 @@ final class Session {
     int lives, score;
     String team = "", checkpoint, kit = "default";
     boolean spectator, eliminated, restoring, carryingFlag, pendingWin;
+    boolean preparing;
     long finishTime;
     Location returnLocation, checkpointSpawn;
     final Set<Integer> treasures = new HashSet<>();

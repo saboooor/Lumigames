@@ -77,6 +77,16 @@ final class GameEngine {
         return s.arena.start.clone();
     }
     void prepare(Player p, Session s, boolean spectator) {
+        if (s.preparing || s.restoring || session(p) != s) return;
+        s.preparing = true;
+        try { equip(p, s, spectator); }
+        finally {
+            s.preparing = false;
+            // A game mode or effect callback may have requested a leave during equipment changes.
+            if (s.restoring && session(p) == s) leave(p);
+        }
+    }
+    private void equip(Player p, Session s, boolean spectator) {
         p.getInventory().clear(); p.getActivePotionEffects().forEach(e -> p.removePotionEffect(e.getType()));
         p.setGameMode(spectator ? GameMode.SPECTATOR : GameMode.ADVENTURE);
         p.setAllowFlight(spectator || s.arena.flight); p.setFlying(spectator); p.setFireTicks(0); p.setFallDistance(0);
@@ -92,7 +102,7 @@ final class GameEngine {
         }
     }
     void startPlayer(Player p, Session s) {
-        if (!s.spectator) enter(p, s, spawn(s));
+        if (!s.spectator && !s.restoring && session(p) == s) enter(p, s, spawn(s));
     }
     private boolean enter(Player p, Session s, Location destination) {
         try {
@@ -101,6 +111,7 @@ final class GameEngine {
             if (session(p) != s || s.restoring) return false;
             if (arrived) {
                 prepare(p, s, s.spectator);
+                if (session(p) != s || s.restoring) return false;
                 if (active(s)) p.showTitle(Title.title(Component.text(s.arena.name, NamedTextColor.AQUA), Component.text("Good luck!", NamedTextColor.GRAY)));
                 return true;
             }
@@ -120,6 +131,7 @@ final class GameEngine {
             Match m = matches.get(s.arena.id);
             if (m != null) { m.players.remove(s.player); if (m.players.isEmpty()) cleanup(m); }
         }
+        if (s.preparing) return; // Finish equipping before writing the original inventory back.
         if (p.isDead()) return; // PlayerRespawnEvent retries on the next tick.
         if (restore(p, s.snapshot, s.returnLocation)) {
             sessions.remove(s.player);

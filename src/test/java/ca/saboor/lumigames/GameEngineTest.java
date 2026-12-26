@@ -108,6 +108,33 @@ class GameEngineTest {
         verify(p).saveData();
         assertEquals(0, store.stat(p.getUniqueId(), arena.id, "plays"));
     }
+    @Test void stoppingDuringFirstSpawnCannotTeleportLaterPlayersBackIntoTheArena() {
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = new Location(world, 3, 65, 3);
+        Player first = player(), next = player();
+        engine.join(first, arena, false); engine.join(next, arena, false);
+        Match match = engine.match(arena);
+        clearInvocations(next, next.getInventory());
+        when(first.teleport(arena.start, TeleportCause.PLUGIN)).thenAnswer(call -> {
+            engine.end(match, Set.of());
+            return true;
+        });
+        engine.start(match);
+        verify(next).saveData();
+        verify(next, never()).teleport(arena.start, TeleportCause.PLUGIN);
+        verify(next.getInventory(), never()).clear();
+        assertFalse(engine.pending(next)); assertTrue(engine.matches.isEmpty());
+    }
+    @Test void leaveDuringPreparationCannotOverwriteRestoredStateWithTheKit() {
+        Player p = player();
+        doAnswer(call -> { engine.leave(p); return null; }).when(p).setGameMode(GameMode.ADVENTURE);
+        engine.join(p, arena, false);
+        assertFalse(engine.pending(p));
+        var order = inOrder(p.getInventory(), p);
+        order.verify(p).saveData();
+        order.verify(p.getInventory(), never()).setContents(any());
+        verify(p, never()).showTitle(any(net.kyori.adventure.title.Title.class));
+        assertEquals(0, store.stat(p.getUniqueId(), arena.id, "plays"));
+    }
     @Test void failedPreparationRestoresPlayerAndReleasesArena() {
         Player p = player();
         PlayerInventory inventory = p.getInventory();
