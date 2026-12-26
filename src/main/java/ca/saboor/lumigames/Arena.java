@@ -39,6 +39,17 @@ final class Arena {
             && l.getY() >= Math.min(corner1.getBlockY(), corner2.getBlockY()) && l.getY() < Math.max(corner1.getBlockY(), corner2.getBlockY()) + 1
             && l.getZ() >= Math.min(corner1.getBlockZ(), corner2.getBlockZ()) && l.getZ() < Math.max(corner1.getBlockZ(), corner2.getBlockZ()) + 1;
     }
+    boolean overlaps(Arena other) {
+        if (corner1 == null || corner2 == null || other.corner1 == null || other.corner2 == null) return false;
+        World world = corner1.getWorld();
+        if (world == null || !world.equals(corner2.getWorld()) || !world.equals(other.corner1.getWorld()) || !world.equals(other.corner2.getWorld())) return false;
+        return intersects(corner1.getBlockX(), corner2.getBlockX(), other.corner1.getBlockX(), other.corner2.getBlockX())
+            && intersects(corner1.getBlockY(), corner2.getBlockY(), other.corner1.getBlockY(), other.corner2.getBlockY())
+            && intersects(corner1.getBlockZ(), corner2.getBlockZ(), other.corner1.getBlockZ(), other.corner2.getBlockZ());
+    }
+    private static boolean intersects(int a, int b, int c, int d) {
+        return Math.min(a, b) <= Math.max(c, d) && Math.max(a, b) >= Math.min(c, d);
+    }
     static boolean sameBlock(Location a, Location b) {
         return a != null && b != null && Objects.equals(a.getWorld(), b.getWorld()) && a.getBlockX() == b.getBlockX() && a.getBlockY() == b.getBlockY() && a.getBlockZ() == b.getBlockZ();
     }

@@ -216,7 +216,7 @@ Admin commands start with `/lg admin`:
 
 IDs contain 1–32 lowercase letters, digits, underscores or hyphens. Numeric rule keys: `min-players`, `max-players`, `duration`, `countdown`, `lives`, `target`. Boolean keys: `teams`, `pvp`, `break-blocks`, `place-blocks`, `late-join`, `flight`, `paintball`, `infinite-ammo`, `require-permission`. Text keys: `name`, `description`. Duration and countdown use seconds. Set `duration` to `0` to remove the time limit, for example `/lg admin option parkour duration 0`. A positive duration restores the limit. Stop active matches before editing. Unlimited games still track elapsed completion times and end when their objective is completed or an administrator stops them. Infection survivors cannot win by timeout when the limit is removed. Late joins are rejected for races, infection and elimination modes.
 
-Edits require an inactive arena. Invalid enabled-arena edits are rejected; disable the arena before restructuring it. Enabling validates locations, boundaries, objectives, numeric limits and overlap with other enabled arenas.
+Edits require an inactive arena. Invalid enabled-arena edits are rejected; disable the arena before restructuring it. Enabling validates locations, boundaries, objectives, numeric limits and overlap with other enabled arenas. The editor and migration preview also list the IDs of conflicting enabled arenas. Sharing even one block counts as overlap.
 
 Winner commands support `{player}`, `{uuid}` and `{arena}`. For example:
 

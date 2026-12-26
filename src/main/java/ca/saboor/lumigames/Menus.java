@@ -151,7 +151,8 @@ final class Menus {
         buttons.add(button("barrier", "Stop match", "Return all players and restore arena blocks", () -> editAction(p, a.id, "stop " + a.id)));
         buttons.add(button("lava_bucket", "Delete arena", "Confirm removal of the arena definition", () -> confirm(p, "Delete " + a.name + "?", "Remove this arena definition? Player statistics and saved progress remain on disk.", () -> { command(p, "admin delete " + a.id + " confirm"); admin(p, 0); }, () -> edit(p, fresh(a.id)))));
         buttons.add(button("arrow", "Back", "Arena list", () -> admin(p, 0)));
-        show(p, "Manage " + a.name, "ID: " + a.id + " · " + a.mode + "\n" + (a.problems().isEmpty() ? "Setup complete." : String.join("\n", a.problems())) + "\nCheckpoints: " + a.checkpoints.size(), buttons);
+        List<String> errors = plugin.store.setupProblems(a);
+        show(p, "Manage " + a.name, "ID: " + a.id + " · " + a.mode + "\n" + (errors.isEmpty() ? "Setup complete." : String.join("\n", errors)) + "\nCheckpoints: " + a.checkpoints.size(), buttons);
     }
     void editAction(Player p, String id, String args) { command(p, "admin " + args); if (plugin.store.arenas.containsKey(id)) edit(p, fresh(id)); }
     void positions(Player p, Arena a) {

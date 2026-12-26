@@ -64,7 +64,7 @@ final class LegacyMigration {
                 else {
                     try {
                         arena = convert(id, data, global, notes);
-                        notes.addAll(arena.problems());
+                        notes.addAll(store.setupProblems(arena));
                         occupied.add(id);
                     } catch (RuntimeException e) { arena = null; notes.add("Cannot convert: " + Objects.toString(e.getMessage(), e.getClass().getSimpleName()) + ". Source preserved; fix the source or load its worlds and retry."); }
                 }

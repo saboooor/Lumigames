@@ -74,6 +74,19 @@ class LegacyMigrationTest {
         assertEquals(original, Files.readString(file)); assertSame(existing, store.arenas.get("existing")); assertFalse(store.arenas.get("old").enabled);
         Store reload = new Store(plugin); reload.load(); assertEquals(Set.of("existing", "old"), reload.arenas.keySet()); assertEquals(900, reload.arenas.get("old").duration);
     }
+    @Test void migrationReportsConflictingArenaIdsWithoutBlockingDisabledImports() throws Exception {
+        config("old", arena("old"));
+        Arena live = new Arena("live-course", Arena.Mode.SOLO); live.enabled = true;
+        live.corner1 = new Location(world, 20, 90, 20); live.corner2 = new Location(world, 40, 120, 40);
+        live.start = live.corner1; store.arenas.put(live.id, live);
+        LegacyMigration migration = new LegacyMigration(store);
+        var plan = migration.preview(source);
+        assertTrue(plan.lines().stream().anyMatch(line -> line.contains("overlap") && line.contains(live.id)));
+        assertFalse(store.file("arenas.yml").exists());
+        var result = migration.apply(plan);
+        assertTrue(Files.readString(result.report()).contains(live.id));
+        assertFalse(store.arenas.get("old").enabled); assertTrue(live.enabled);
+    }
     @Test void repeatImportSkipsExistingIds() throws Exception {
         config("old", arena("old")); LegacyMigration migration = new LegacyMigration(store); migration.apply(migration.preview(source));
         var repeat = migration.preview(source); assertTrue(repeat.arenas().isEmpty());

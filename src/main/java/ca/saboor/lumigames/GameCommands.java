@@ -175,9 +175,8 @@ final class GameCommands implements CommandExecutor, TabCompleter {
         try {
             switch (action) {
                 case "enable" -> {
-                    List<String> errors = a.problems();
+                    List<String> errors = store.setupProblems(a);
                     if (!errors.isEmpty()) throw new IllegalArgumentException(String.join(" ", errors));
-                    if (overlaps(a)) throw new IllegalArgumentException("Arena bounds overlap another enabled arena.");
                     a.enabled = true;
                 }
                 case "disable" -> a.enabled = false;
@@ -214,7 +213,10 @@ final class GameCommands implements CommandExecutor, TabCompleter {
                 }
                 default -> throw new IllegalArgumentException("Unknown admin action. /lg admin help");
             }
-            if (a.enabled && (!a.problems().isEmpty() || overlaps(a))) throw new IllegalArgumentException("Disable this arena before making changes that invalidate its setup.");
+            if (a.enabled && !action.equals("enable")) {
+                List<String> errors = store.setupProblems(a);
+                if (!errors.isEmpty()) throw new IllegalArgumentException("Disable this arena before changing its setup. " + String.join(" ", errors));
+            }
             store.saveArenas();
         } catch (IOException | RuntimeException e) { store.arenas.put(a.id, Arena.load(a.id, backup)); throw e; }
         plugin.message(p, "Saved " + a.name + ".");
@@ -247,16 +249,6 @@ final class GameCommands implements CommandExecutor, TabCompleter {
             plates.removeIf(previous -> Arena.sameBlock(previous, location)); plates.add(spawn);
             a.checkpoints.putIfAbsent(id, spawn.clone());
         }
-    }
-    boolean overlaps(Arena a) {
-        if (a.corner1 == null || a.corner2 == null) return false;
-        for (Arena b : store.arenas.values()) {
-            if (a == b || !b.enabled || b.corner1 == null || b.corner2 == null || !Objects.equals(a.corner1.getWorld(), b.corner1.getWorld())) continue;
-            if (Math.min(a.corner1.getBlockX(), a.corner2.getBlockX()) <= Math.max(b.corner1.getBlockX(), b.corner2.getBlockX()) && Math.max(a.corner1.getBlockX(), a.corner2.getBlockX()) >= Math.min(b.corner1.getBlockX(), b.corner2.getBlockX())
-                && Math.min(a.corner1.getBlockY(), a.corner2.getBlockY()) <= Math.max(b.corner1.getBlockY(), b.corner2.getBlockY()) && Math.max(a.corner1.getBlockY(), a.corner2.getBlockY()) >= Math.min(b.corner1.getBlockY(), b.corner2.getBlockY())
-                && Math.min(a.corner1.getBlockZ(), a.corner2.getBlockZ()) <= Math.max(b.corner1.getBlockZ(), b.corner2.getBlockZ()) && Math.max(a.corner1.getBlockZ(), a.corner2.getBlockZ()) >= Math.min(b.corner1.getBlockZ(), b.corner2.getBlockZ())) return true;
-        }
-        return false;
     }
     void position(Player p, Arena a, String kind) {
         Location l = p.getLocation().clone();

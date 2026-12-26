@@ -163,6 +163,43 @@ class GameEngineTest {
         Player p = player(); arena.enabled = false; engine.join(p, arena, false); assertNull(engine.session(p));
         arena.enabled = true; arena.start = null; engine.join(p, arena, false); assertNull(engine.session(p));
     }
+    @Test void editorAndEnableNameEveryConflictingArena() {
+        arena.enabled = false;
+        for (String id : List.of("north", "south")) {
+            Arena existing = new Arena(id, Arena.Mode.SOLO); existing.enabled = true;
+            int x = id.equals("north") ? 0 : 20;
+            existing.corner1 = new Location(world, x, 70, 20); existing.corner2 = new Location(world, x, 60, 0);
+            existing.start = existing.corner1; store.arenas.put(id, existing);
+        }
+        Player p = player(); plugin.commands = new GameCommands(plugin);
+        Menus menus = spy(new Menus(plugin));
+        doNothing().when(menus).show(eq(p), anyString(), anyString(), anyList());
+        menus.edit(p, arena);
+        verify(menus).show(eq(p), anyString(), argThat(text ->
+            text.contains("north") && text.contains("south") && !text.contains("Setup complete")), anyList());
+        var failure = assertThrows(IllegalArgumentException.class, () -> plugin.commands.admin(p, new String[]{"enable", arena.id}));
+        assertTrue(failure.getMessage().contains("north")); assertTrue(failure.getMessage().contains("south"));
+        assertFalse(store.arenas.get(arena.id).enabled);
+    }
+    @Test void setupIgnoresSelfDisabledAndDisjointArenas() throws Exception {
+        Arena other = new Arena("other", Arena.Mode.SOLO);
+        other.corner1 = arena.corner1; other.corner2 = arena.corner2;
+        store.arenas.put(other.id, other); GameCommands commands = new GameCommands(plugin); Player p = player();
+        commands.admin(p, new String[]{"enable", arena.id});
+        other.enabled = true;
+        World elsewhere = mock(World.class); when(elsewhere.getName()).thenReturn("elsewhere");
+        other.corner1 = new Location(elsewhere, 0, 0, 0); other.corner2 = new Location(elsewhere, 20, 100, 20);
+        other.start = other.corner1;
+        commands.admin(p, new String[]{"enable", arena.id});
+        other.corner1 = new Location(world, 0, 101, 0); other.corner2 = new Location(world, 20, 110, 20);
+        other.start = other.corner1;
+        commands.admin(p, new String[]{"enable", arena.id});
+        assertTrue(arena.enabled);
+        when(p.getLocation()).thenReturn(new Location(world, 20, 101, 20));
+        var error = assertThrows(IllegalArgumentException.class, () -> commands.admin(p, new String[]{"set", arena.id, "corner2"}));
+        assertTrue(error.getMessage().contains(other.id));
+        assertEquals(100, store.arenas.get(arena.id).corner2.getBlockY());
+    }
     @Test void soloRestartClearsCheckpointAndTimer() throws Exception {
         Player p = player(); arena.checkpoints.put("one", new Location(world, 3, 65, 3));
         engine.join(p, arena, false); engine.checkpoint(p, "one"); engine.session(p).previousElapsed = 99999;
