@@ -54,6 +54,7 @@ final class Store {
             UUID player;
             try { player = UUID.fromString(id); }
             catch (IllegalArgumentException ignored) { continue; }
+            if (!player.toString().equalsIgnoreCase(id)) continue;
             if (top.size() == 10) top.removeLast();
             // Insert after equal scores to preserve the original stable ordering.
             int rank = top.size();

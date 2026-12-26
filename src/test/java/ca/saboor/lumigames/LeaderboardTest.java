@@ -43,12 +43,15 @@ class LeaderboardTest {
         var progress = new YamlConfiguration();
         UUID id = UUID.randomUUID();
         progress.set("invalid.race.wins", 99);
+        // UUID.fromString also accepts shortened groups and even leading plus signs.
+        progress.set("1-2-3-4-5.race.wins", 101);
+        progress.set("+1234567-1111-2222-3333-444444444444.race.wins", 100);
         progress.set(id + ".race.wins", 4);
         progress.set(UUID.randomUUID() + ".other.wins", 1000);
         Store store = load(progress);
         try (var bukkit = mockStatic(Bukkit.class)) {
             OfflinePlayer player = mock(OfflinePlayer.class); when(player.getName()).thenReturn("Finisher");
-            bukkit.when(() -> Bukkit.getOfflinePlayer(id)).thenReturn(player);
+            bukkit.when(() -> Bukkit.getOfflinePlayer(any(UUID.class))).thenReturn(player);
             assertEquals(List.of("Finisher · 4 wins"), store.leaderboard("race"));
             assertTrue(store.leaderboard("empty").isEmpty());
         }
