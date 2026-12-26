@@ -19,7 +19,7 @@ final class GameListener implements Listener {
     final Lumigames plugin;
     final GameEngine engine;
     GameListener(Lumigames plugin) { this.plugin = plugin; engine = plugin.engine; }
-    Arena arena(Location l) { return plugin.store.arenas.values().stream().filter(a -> a.enabled && a.inside(l)).findFirst().orElse(null); }
+    Arena arena(Location l) { return plugin.store.arenaAt(l); }
     boolean sameBlock(Location a, Location b) {
         return a != null && b != null && Objects.equals(a.getWorld(), b.getWorld()) && a.getBlockX() == b.getBlockX() && a.getBlockY() == b.getBlockY() && a.getBlockZ() == b.getBlockZ();
     }

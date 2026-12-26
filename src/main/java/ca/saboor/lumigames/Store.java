@@ -6,10 +6,12 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 final class Store {
     private final Lumigames plugin;
+    private ArenaIndex arenaIndex;
     final Map<String, Arena> arenas = new LinkedHashMap<>();
     private YamlConfiguration progress;
     Store(Lumigames plugin) { this.plugin = plugin; }
     void load() throws IOException {
+        arenaIndex = null;
         var yaml = DataFiles.read(file("arenas.yml"));
         for (String id : yaml.getKeys(false)) {
             try { arenas.put(id, Arena.load(id, Objects.requireNonNull(yaml.getConfigurationSection(id)))); }
@@ -21,6 +23,11 @@ final class Store {
     void saveArenas() throws IOException {
         YamlConfiguration yaml = new YamlConfiguration(); arenas.forEach((id, a) -> a.save(yaml.createSection(id)));
         DataFiles.save(yaml, file("arenas.yml"));
+        arenaIndex = null;
+    }
+    Arena arenaAt(org.bukkit.Location location) {
+        if (arenaIndex == null) arenaIndex = new ArenaIndex(arenas);
+        return arenaIndex.find(location);
     }
     String path(UUID player, String arena) { return player + "." + arena + "."; }
     String checkpoint(UUID player, String arena) { return progress.getString(path(player, arena) + "checkpoint"); }
