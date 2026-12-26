@@ -38,35 +38,65 @@ class InfiniteAmmoTest {
         when(shot.getBow()).thenReturn(bow); when(shot.getConsumable()).thenReturn(ammo);
         when(ammo.asOne()).thenReturn(refund);
     }
-    @Test void consumedArrowReturnsOnceWithMetadataAndCannotBePickedUpAgain() {
+    void shoot() { listener.drawBow(shot); listener.bow(shot); }
+
+    @Test void pickupPolicyChangesDoNotChangeTheCostOfAShot() {
+        listener.drawBow(shot);
+        when(arrow.getPickupStatus()).thenReturn(AbstractArrow.PickupStatus.DISALLOWED);
         listener.bow(shot);
+        verify(inventory).addItem(refund);
+
+        when(arrow.getPickupStatus()).thenReturn(AbstractArrow.PickupStatus.CREATIVE_ONLY);
+        listener.drawBow(shot);
+        when(arrow.getPickupStatus()).thenReturn(AbstractArrow.PickupStatus.ALLOWED);
+        listener.bow(shot);
+        verify(inventory, times(1)).addItem(refund);
+        verify(arrow).setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+    }
+    @Test void cancelledOrReplacedShotsCannotRefundLater() {
+        listener.drawBow(shot);
+        when(shot.isCancelled()).thenReturn(true); listener.bow(shot);
+        when(shot.isCancelled()).thenReturn(false); listener.bow(shot);
+        listener.drawBow(shot);
+        when(shot.getProjectile()).thenReturn(mock(Arrow.class)); listener.bow(shot);
+        when(shot.getProjectile()).thenReturn(arrow); listener.bow(shot);
+        verifyNoInteractions(inventory);
+    }
+    @Test void switchingSessionsDuringTheShotCannotTransferArrows() {
+        listener.drawBow(shot);
+        listener.engine.sessions.put(session.player, new Session(session.player, arena, mock(PlayerSnapshot.class)));
+        listener.bow(shot);
+        verifyNoInteractions(inventory);
+    }
+    @Test void consumedArrowReturnsOnceWithMetadataAndCannotBePickedUpAgain() {
+        shoot();
         verify(inventory).addItem(refund);
         verify(arrow).setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
     }
     @Test void infinityAndCrossbowShotsDoNotGrantExtraArrows() {
         when(arrow.getPickupStatus()).thenReturn(AbstractArrow.PickupStatus.CREATIVE_ONLY);
-        listener.bow(shot);
+        shoot();
         when(arrow.getPickupStatus()).thenReturn(AbstractArrow.PickupStatus.ALLOWED);
-        when(shot.getBow().getType()).thenReturn(Material.CROSSBOW); listener.bow(shot);
+        when(shot.getBow().getType()).thenReturn(Material.CROSSBOW); shoot();
         verifyNoInteractions(inventory);
     }
     @Test void lastOffHandArrowReturnsEvenWithFullStorage() {
         var leftovers = new HashMap<Integer, ItemStack>(); leftovers.put(0, refund);
         when(inventory.addItem(refund)).thenReturn(leftovers); when(offHand.isEmpty()).thenReturn(true);
-        listener.bow(shot);
+        shoot();
         verify(inventory).setItemInOffHand(refund);
     }
     @Test void matchingOffHandStackIsRefilledBeforeUsingStorage() {
-        when(offHand.isSimilar(ammo)).thenReturn(true); when(offHand.getAmount()).thenReturn(5);
+        when(offHand.isSimilar(refund)).thenReturn(true); when(offHand.getAmount()).thenReturn(5);
         when(offHand.getMaxStackSize()).thenReturn(64); when(offHand.asQuantity(6)).thenReturn(refund);
-        listener.bow(shot);
+        shoot();
         verify(inventory).setItemInOffHand(refund);
         verify(inventory, never()).addItem(any(ItemStack.class));
     }
     @Test void disabledSettingAndInactivePlayersKeepNormalArrowBehavior() {
-        arena.infiniteAmmo = false; listener.bow(shot);
-        arena.infiniteAmmo = true; session.spectator = true; listener.bow(shot);
-        session.spectator = false; session.restoring = true; listener.bow(shot);
+        arena.infiniteAmmo = false; shoot();
+        arena.infiniteAmmo = true; session.spectator = true; shoot();
+        session.spectator = false; session.restoring = true; shoot();
         verifyNoInteractions(inventory); verify(arrow, never()).setPickupStatus(any());
     }
     @Test void onlyActiveInfiniteThrowsKeepTheirOriginalSnowballsAndEggs() {

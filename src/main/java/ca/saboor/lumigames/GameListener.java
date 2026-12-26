@@ -19,6 +19,8 @@ final class GameListener implements Listener {
     static final NamespacedKey PROJECTILE_ARENA = new NamespacedKey("lumigames", "arena");
     final Lumigames plugin;
     final GameEngine engine;
+    private record BowShot(Session session, AbstractArrow arrow, org.bukkit.inventory.ItemStack refund) {}
+    private final Map<EntityShootBowEvent, BowShot> shots = new IdentityHashMap<>();
     GameListener(Lumigames plugin) { this.plugin = plugin; engine = plugin.engine; }
     Arena arena(Location l) { return plugin.store.arenas.values().stream().filter(a -> a.enabled && a.inside(l)).findFirst().orElse(null); }
     boolean sameBlock(Location a, Location b) {
@@ -224,22 +226,33 @@ final class GameListener implements Listener {
     }
     @EventHandler(ignoreCancelled = true) public void splash(PotionSplashEvent e) { for (LivingEntity entity : e.getAffectedEntities()) if (entity instanceof Player p && engine.pending(p)) e.setIntensity(entity, 0); }
     @EventHandler(ignoreCancelled = true) public void cloud(AreaEffectCloudApplyEvent e) { e.getAffectedEntities().removeIf(entity -> entity instanceof Player p && engine.pending(p)); }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void bow(EntityShootBowEvent e) {
+    // Paper has drawn the ammo already. Capture the original pickup rule before other listeners change it.
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void drawBow(EntityShootBowEvent e) {
         if (!(e.getEntity() instanceof Player p) || !(e.getProjectile() instanceof AbstractArrow arrow)) return;
         Session s = engine.session(p);
         if (!engine.active(s) || !s.arena.infiniteAmmo || e.getBow() == null || e.getBow().getType() != Material.BOW) return;
-        // Paper draws ammo before this event. Infinity and extra projectiles already prevent pickup.
         var ammo = e.getConsumable();
-        if (ammo == null || ammo.isEmpty() || arrow.getPickupStatus() != AbstractArrow.PickupStatus.ALLOWED) return;
-        arrow.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+        if (ammo == null || ammo.isEmpty()) return;
+        boolean paid = arrow.getPickupStatus() == AbstractArrow.PickupStatus.ALLOWED;
+        shots.put(e, new BowShot(s, arrow, paid ? ammo.asOne() : null));
+    }
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void bow(EntityShootBowEvent e) {
+        BowShot shot = shots.remove(e);
+        if (shot == null || e.isCancelled() || e.getProjectile() != shot.arrow() || !(e.getEntity() instanceof Player p)) return;
+        if (engine.session(p) != shot.session() || !engine.active(shot.session()) || !shot.session().arena.infiniteAmmo) return;
+        if (shot.arrow().getPickupStatus() == AbstractArrow.PickupStatus.ALLOWED)
+            shot.arrow().setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+        var ammo = shot.refund();
+        if (ammo == null) return;
         var inventory = p.getInventory();
         var offHand = inventory.getItemInOffHand();
         if (offHand.isSimilar(ammo) && offHand.getAmount() < offHand.getMaxStackSize()) {
             inventory.setItemInOffHand(offHand.asQuantity(offHand.getAmount() + 1));
             return;
         }
-        var leftover = inventory.addItem(ammo.asOne());
+        var leftover = inventory.addItem(ammo);
         if (!leftover.isEmpty() && offHand.isEmpty()) inventory.setItemInOffHand(leftover.get(0));
     }
     @EventHandler(ignoreCancelled = true) public void explode(EntityExplodeEvent e) { e.blockList().removeIf(b -> arena(b.getLocation()) != null); }
