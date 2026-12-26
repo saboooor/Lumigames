@@ -187,6 +187,7 @@ Aliases: `/lumigames`, `/lg`, `/mg`, `/minigame`.
 | `/lg hint` | Treasure distance hint |
 | `/lg info <arena>` | Arena information dialog |
 | `/lg stats <arena>` | Personal results; arena can be omitted while playing |
+| `/lg leaderboard [arena]` | Top ten players by wins. Omit the arena while playing or spectating, or choose **Leaderboard** in the game controls. |
 
 Admin commands start with `/lg admin`:
 

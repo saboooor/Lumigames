@@ -8,7 +8,7 @@ commands:
   lumigames:
     aliases: [lg, minigame, mg]
     description: Browse, play and manage Lumigames
-    usage: /<command> [join|leave|revert|stats|admin]
+    usage: /<command> [join|leave|revert|stats|leaderboard|admin]
 permissions:
   lumigames.play:
     default: true
