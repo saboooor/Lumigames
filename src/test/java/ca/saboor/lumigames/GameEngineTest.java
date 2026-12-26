@@ -144,6 +144,41 @@ class GameEngineTest {
         engine.tick(); assertEquals(Match.Phase.COUNTDOWN, engine.match(arena).phase);
         engine.leave(b); engine.tick(); assertEquals(Match.Phase.WAITING, engine.match(arena).phase);
     }
+    @Test void lobbyDepartureCannotStartAnUnopposedTeamMatch() {
+        arena.mode = Arena.Mode.LIVES; arena.minPlayers = 2; arena.teams = true; arena.countdown = 1;
+        arena.lobby = arena.start; arena.redSpawn = new Location(world, 2, 65, 3); arena.blueSpawn = new Location(world, 14, 65, 3);
+        Player first = player(), leaving = player(), last = player(), observer = player();
+        for (Player p : List.of(first, leaving, last, observer)) engine.join(p, arena, p == observer);
+        engine.tick(); engine.disconnect(leaving); engine.tick();
+        assertEquals("red", engine.session(first).team);
+        assertEquals("blue", engine.session(last).team);
+        verify(last).teleport(arena.blueSpawn, TeleportCause.PLUGIN);
+        engine.tick();
+        assertEquals(Match.Phase.RUNNING, engine.match(arena).phase);
+        assertEquals(0, store.stat(first.getUniqueId(), arena.id, "wins"));
+    }
+    @Test void balancedChoicesSurviveManualStart() {
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.teams = true;
+        arena.lobby = arena.start; arena.redSpawn = arena.start; arena.blueSpawn = new Location(world, 14, 65, 3);
+        Player first = player(), second = player(), third = player();
+        for (Player p : List.of(first, second, third)) engine.join(p, arena, false);
+        new GameCommands(plugin).team(first, "blue");
+        engine.start(engine.match(arena));
+        assertEquals("blue", engine.session(first).team);
+        assertEquals("blue", engine.session(second).team);
+        assertEquals("red", engine.session(third).team);
+    }
+    @Test void failedTeamSpawnCannotGiveAnUncontestedWin() {
+        arena.mode = Arena.Mode.LIVES; arena.minPlayers = 2; arena.teams = true;
+        arena.lobby = arena.start; arena.redSpawn = arena.start; arena.blueSpawn = new Location(world, 14, 65, 3);
+        Player first = player(), blocked = player(), last = player();
+        for (Player p : List.of(first, blocked, last)) engine.join(p, arena, false);
+        when(blocked.teleport(arena.blueSpawn, TeleportCause.PLUGIN)).thenReturn(false);
+        engine.start(engine.match(arena)); engine.tick();
+        assertTrue(engine.matches.isEmpty());
+        assertEquals(0, store.stat(first.getUniqueId(), arena.id, "wins"));
+        assertEquals(0, store.stat(last.getUniqueId(), arena.id, "wins"));
+    }
     @Test void lastManStandingWinsWhenOpponentDisconnects() {
         arena.mode = Arena.Mode.LIVES; arena.minPlayers = 2; arena.lobby = arena.start;
         Player a = player(), b = player(); engine.join(a, arena, false); engine.join(b, arena, false);
