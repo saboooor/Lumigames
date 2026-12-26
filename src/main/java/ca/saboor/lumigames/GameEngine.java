@@ -18,6 +18,7 @@ final class GameEngine {
     final Map<UUID, Session> sessions = new HashMap<>();
     final Map<String, Match> matches = new HashMap<>();
     final Map<String, BlockJournal> journals = new HashMap<>();
+    private final Set<UUID> restoresInProgress = new HashSet<>();
     final Set<UUID> internalTeleport = new HashSet<>();
     GameEngine(Lumigames plugin, Store store) { this.plugin = plugin; this.store = store; }
     File recovery(UUID id) { return store.file("recovery/" + id + ".yml"); }
@@ -118,6 +119,13 @@ final class GameEngine {
         }
     }
     boolean restore(Player p, PlayerSnapshot snapshot, Location destination) {
+        // Teleport and save callbacks can request another leave before the journal is deleted.
+        UUID id = p.getUniqueId();
+        if (!restoresInProgress.add(id)) return false;
+        try { return restoreOnce(p, snapshot, destination); }
+        finally { restoresInProgress.remove(id); }
+    }
+    private boolean restoreOnce(Player p, PlayerSnapshot snapshot, Location destination) {
         if (p.isDead()) return false;
         if (destination == null || destination.getWorld() == null) {
             plugin.error(p, "Your return world is unavailable. Your saved inventory is safe; recovery will retry."); return false;

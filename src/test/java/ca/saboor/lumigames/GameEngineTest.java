@@ -127,6 +127,33 @@ class GameEngineTest {
         when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
         engine.tick(); assertEquals(1, store.stat(p.getUniqueId(), arena.id, "wins"));
     }
+    @Test void recoveryInsideReturnTeleportCannotAwardTheSameFinishTwice() {
+        Player p = player(); engine.join(p, arena, false);
+        doAnswer(call -> { engine.recover(p); return true; }).doReturn(true)
+            .when(p).teleport(any(Location.class), eq(TeleportCause.PLUGIN));
+        engine.finish(p);
+        assertEquals(1, store.stat(p.getUniqueId(), arena.id, "wins"));
+        verify(p).saveData(); assertFalse(engine.pending(p));
+    }
+    @Test void nestedLeaveCannotConsumeTheRetryOfABlockedReturn() {
+        Player p = player(); engine.join(p, arena, false);
+        doAnswer(call -> { engine.leave(p); return false; }).doReturn(true)
+            .when(p).teleport(any(Location.class), eq(TeleportCause.PLUGIN));
+        engine.leave(p);
+        assertTrue(engine.pending(p)); verify(p, never()).saveData();
+        engine.tick();
+        assertFalse(engine.pending(p)); verify(p).saveData();
+    }
+    @Test void loginRecoveryCannotReenterThroughPlayerSave() {
+        Player p = player(); engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.disconnect(p);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        GameEngine restarted = new GameEngine(plugin, store);
+        doAnswer(call -> { restarted.recover(p); return null; }).doNothing().when(p).saveData();
+        restarted.recover(p);
+        verify(p).saveData(); assertFalse(restarted.pending(p));
+    }
     @Test void deathDefersRestorationUntilRespawn() {
         Player p = player(); engine.join(p, arena, false); when(p.isDead()).thenReturn(true);
         engine.leave(p); assertTrue(engine.recovery(p.getUniqueId()).exists()); assertTrue(engine.session(p).restoring);
