@@ -16,6 +16,8 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 
 final class GameListener implements Listener {
     static final NamespacedKey PROJECTILE_ARENA = new NamespacedKey("lumigames", "arena");
+    private String finishName;
+    private Material finishMaterial;
     final Lumigames plugin;
     final GameEngine engine;
     GameListener(Lumigames plugin) { this.plugin = plugin; engine = plugin.engine; }
@@ -50,14 +52,22 @@ final class GameListener implements Listener {
             return;
         }
         if (!engine.active(s)) return;
+        if (s.arena.mode == Arena.Mode.CTF) { flag(p, s, e.getTo()); return; }
+        if (s.arena.mode != Arena.Mode.SOLO && s.arena.mode != Arena.Mode.RACE) return;
         Material feet = e.getTo().getBlock().getType();
-        Material checkpoint = Material.matchMaterial(plugin.getConfig().getString("checkpoint-material", "LIGHT_WEIGHTED_PRESSURE_PLATE"));
-        Material finish = Material.matchMaterial(plugin.getConfig().getString("finish-material", "HEAVY_WEIGHTED_PRESSURE_PLATE"));
         Arena.CheckpointPlate linked = Arena.pressurePlate(feet) ? s.arena.checkpointAt(e.getTo()) : null;
-        if (linked != null && !s.arena.checkpointPlates.containsKey(linked.id()) && feet != checkpoint) linked = null;
-        if (linked != null) engine.checkpoint(p, linked.id(), linked.spawn());
-        if (linked == null && feet == finish) engine.finish(p);
-        if (engine.active(s) && s.arena.mode == Arena.Mode.CTF) flag(p, s, e.getTo());
+        if (linked != null && (s.arena.checkpointPlates.containsKey(linked.id())
+            || feet == Material.matchMaterial(plugin.getConfig().getString("checkpoint-material", "LIGHT_WEIGHTED_PRESSURE_PLATE")))) {
+            engine.checkpoint(p, linked.id(), linked.spawn());
+            return;
+        }
+        // Paper normalizes names with regular expressions. Resolve only when the setting changes.
+        String configured = plugin.getConfig().getString("finish-material", "HEAVY_WEIGHTED_PRESSURE_PLATE");
+        if (!configured.equals(finishName)) {
+            finishName = configured;
+            finishMaterial = Material.matchMaterial(configured);
+        }
+        if (feet == finishMaterial) engine.finish(p);
     }
     void flag(Player p, Session s, Location location) {
         Location own = s.team.equals("red") ? s.arena.redFlag : s.arena.blueFlag;

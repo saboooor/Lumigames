@@ -320,6 +320,49 @@ class GameEngineTest {
         engine.checkpoint(first, "one", plates[0]); engine.checkpoint(second, "one", plates[1]);
         assertEquals(plates[0], engine.spawn(engine.session(first))); assertEquals(plates[1], engine.spawn(engine.session(second)));
     }
+    @Test void combatMovementSkipsCourseBlocksAndConfiguration() {
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start;
+        Player a = player(), b = player(); engine.join(a, arena, false); engine.join(b, arena, false);
+        engine.start(engine.match(arena));
+        var feet = mock(org.bukkit.block.Block.class); when(feet.getType()).thenReturn(Material.HEAVY_WEIGHTED_PRESSURE_PLATE);
+        when(world.getBlockAt(any(Location.class))).thenReturn(feet);
+        var event = mock(org.bukkit.event.player.PlayerMoveEvent.class);
+        when(event.getPlayer()).thenReturn(a); when(event.getFrom()).thenReturn(arena.start);
+        when(event.getTo()).thenReturn(new Location(world, 4.5, 65, 3));
+        GameListener listener = new GameListener(plugin);
+        clearInvocations(plugin, world);
+        for (int i = 0; i < 100; i++) listener.move(event);
+        verify(world, never()).getBlockAt(any(Location.class));
+        verify(plugin, never()).getConfig();
+        verify(plugin, never()).error(eq(a), anyString());
+    }
+    @Test void movingToAFlagStillCapturesItWithoutCourseLookups() {
+        arena.mode = Arena.Mode.CTF; arena.teams = true; arena.minPlayers = 2; arena.lobby = arena.start;
+        arena.redFlag = arena.redSpawn = arena.start; arena.blueFlag = arena.blueSpawn = new Location(world, 14, 65, 3);
+        Player a = player(), b = player(); engine.join(a, arena, false); engine.join(b, arena, false);
+        engine.start(engine.match(arena));
+        var event = mock(org.bukkit.event.player.PlayerMoveEvent.class);
+        when(event.getPlayer()).thenReturn(a); when(event.getFrom()).thenReturn(arena.start); when(event.getTo()).thenReturn(arena.blueFlag);
+        new GameListener(plugin).move(event);
+        assertTrue(engine.session(a).carryingFlag);
+        verify(world, never()).getBlockAt(any(Location.class));
+    }
+    @Test void courseMovementResolvesOnlyRelevantTriggersAndHonorsConfigChanges() {
+        var config = spy(new YamlConfiguration()); when(plugin.getConfig()).thenReturn(config);
+        Player p = player(); engine.join(p, arena, false);
+        var block = mock(org.bukkit.block.Block.class); when(block.getType()).thenReturn(Material.STONE);
+        when(world.getBlockAt(any(Location.class))).thenReturn(block);
+        var event = mock(org.bukkit.event.player.PlayerMoveEvent.class);
+        when(event.getPlayer()).thenReturn(p); when(event.getFrom()).thenReturn(arena.start);
+        when(event.getTo()).thenReturn(new Location(world, 2, 65, 4));
+        GameListener listener = new GameListener(plugin);
+        listener.move(event); listener.move(event);
+        verify(config, never()).getString(eq("checkpoint-material"), anyString());
+        assertNotNull(engine.session(p));
+        config.set("finish-material", "minecraft:stone");
+        listener.move(event);
+        assertEquals(1, store.stat(p.getUniqueId(), arena.id, "wins"));
+    }
     @Test void linkedHeavyPlateIsCheckpointAndSeparateHeavyPlateFinishes() {
         Location[] plates = linkedPlates(); Player p = player(); engine.join(p, arena, false);
         var block = mock(org.bukkit.block.Block.class); when(block.getType()).thenReturn(Material.HEAVY_WEIGHTED_PRESSURE_PLATE);
