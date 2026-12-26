@@ -225,7 +225,7 @@ final class GameListener implements Listener {
         e.getEntity().getPersistentDataContainer().set(PROJECTILE_ARENA, org.bukkit.persistence.PersistentDataType.STRING, s.arena.id);
         if (s.arena.infiniteAmmo && (e.getEntity() instanceof Snowball || e.getEntity() instanceof Egg)) {
             Material type = e.getEntity() instanceof Snowball ? Material.SNOWBALL : Material.EGG;
-            nextTick(p, () -> { if (engine.active(s)) p.getInventory().addItem(new org.bukkit.inventory.ItemStack(type)); });
+            plugin.sync(() -> { if (engine.session(p) == s && engine.active(s)) p.getInventory().addItem(new org.bukkit.inventory.ItemStack(type)); });
         }
     }
     @EventHandler(ignoreCancelled = true) public void splash(PotionSplashEvent e) { for (LivingEntity entity : e.getAffectedEntities()) if (entity instanceof Player p && engine.pending(p)) e.setIntensity(entity, 0); }
