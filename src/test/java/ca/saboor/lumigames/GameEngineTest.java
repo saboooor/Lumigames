@@ -391,7 +391,16 @@ class GameEngineTest {
         arena.exit = p.getLocation(); menus.positions(p, arena);
         actions.get("Clear exit").run(); actions.get("Cancel").run();
         verify(p, never()).performCommand(anyString());
-        actions.get("Clear exit").run(); actions.get("Confirm").run();
+        actions.get("Clear exit").run();
+        arena.exit = new Location(world, 55, 70, 80);
+        actions.get("Confirm").run();
+        verify(p, never()).performCommand(anyString());
+        menus.positions(p, arena); actions.get("Clear exit").run();
+        Arena replacement = new Arena(arena.id, arena.mode); replacement.exit = arena.exit.clone();
+        store.arenas.put(arena.id, replacement);
+        actions.get("Confirm").run();
+        verify(p, never()).performCommand(anyString());
+        menus.positions(p, replacement); actions.get("Clear exit").run(); actions.get("Confirm").run();
         verify(p).performCommand("lumigames admin clear-exit parkour");
     }
     @Test void durationZeroCanBeSavedAndPositiveLimitRestored() throws Exception {
