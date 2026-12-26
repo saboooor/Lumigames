@@ -233,6 +233,52 @@ class GameEngineTest {
         var event = mock(org.bukkit.event.entity.EntityDamageByEntityEvent.class); when(event.getEntity()).thenReturn(p); when(event.getDamager()).thenReturn(outsider);
         new GameListener(plugin).damage(event); verify(event).setCancelled(true);
     }
+    org.bukkit.entity.Snowball launchSnowball(Player p) {
+        var ball = mock(org.bukkit.entity.Snowball.class); when(ball.getShooter()).thenReturn(p);
+        when(ball.getPersistentDataContainer()).thenReturn(new org.mockbukkit.mockbukkit.persistence.PersistentDataContainerMock());
+        var launch = mock(org.bukkit.event.entity.ProjectileLaunchEvent.class); when(launch.getEntity()).thenReturn(ball);
+        new GameListener(plugin).projectile(launch);
+        return ball;
+    }
+    org.bukkit.event.entity.EntityDamageByEntityEvent hit(org.bukkit.entity.Entity shot, org.bukkit.entity.Entity target) {
+        var event = mock(org.bukkit.event.entity.EntityDamageByEntityEvent.class);
+        when(event.getDamager()).thenReturn(shot); when(event.getEntity()).thenReturn(target);
+        GameListener listener = new GameListener(plugin);
+        listener.damage(event); listener.entityDamage(event); return event;
+    }
+    @Test void onlyShotsLaunchedDuringTheCurrentGameCanScorePaintballHits() {
+        Player shooter = player(), victim = player();
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start; arena.pvp = true; arena.paintball = true;
+        var outside = launchSnowball(shooter);
+        engine.join(shooter, arena, false); engine.join(victim, arena, false); engine.start(engine.match(arena));
+        var current = launchSnowball(shooter);
+        var valid = hit(current, victim);
+        verify(valid, never()).setCancelled(true); verify(valid).setDamage(1000);
+        verify(hit(outside, victim)).setCancelled(true);
+        engine.end(engine.match(arena), Set.of());
+        engine.join(shooter, arena, false); engine.join(victim, arena, false); engine.start(engine.match(arena));
+        verify(hit(current, victim)).setCancelled(true);
+        verify(hit(launchSnowball(shooter), victim)).setDamage(1000);
+    }
+    @Test void projectilesCannotAffectReplacementSessionsInTheSameMatch() {
+        arena.pvp = true;
+        Player shooter = player(), victim = player();
+        engine.join(shooter, arena, false); engine.join(victim, arena, false);
+        var old = launchSnowball(shooter);
+        engine.leave(shooter); engine.join(shooter, arena, false);
+        verify(hit(old, victim)).setCancelled(true);
+        verify(hit(launchSnowball(shooter), victim), never()).setCancelled(true);
+    }
+    @Test void gameProjectilesStayIsolatedAfterTheirShooterLeaves() {
+        Player shooter = player(), outsider = player();
+        var animal = mock(org.bukkit.entity.Cow.class); when(animal.getLocation()).thenReturn(new Location(world, 50, 70, 50));
+        var normal = launchSnowball(shooter);
+        verify(hit(normal, outsider), never()).setCancelled(true);
+        verify(hit(normal, animal), never()).setCancelled(true);
+        engine.join(shooter, arena, false); var shot = launchSnowball(shooter); engine.leave(shooter);
+        verify(hit(shot, outsider)).setCancelled(true);
+        verify(hit(shot, animal)).setCancelled(true);
+    }
     @Test void participantsCannotDamageOutsiders() {
         Player p = player(), outsider = player(); engine.join(p, arena, false);
         var event = mock(org.bukkit.event.entity.EntityDamageByEntityEvent.class); when(event.getEntity()).thenReturn(outsider); when(event.getDamager()).thenReturn(p);

@@ -11,10 +11,12 @@ import org.bukkit.event.inventory.*;
 import org.bukkit.event.player.*;
 import org.bukkit.event.world.PortalCreateEvent;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.persistence.PersistentDataType;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 
 final class GameListener implements Listener {
+    private static final NamespacedKey PROJECTILE_SESSION = new NamespacedKey("lumigames", "session");
     static final NamespacedKey PROJECTILE_ARENA = new NamespacedKey("lumigames", "arena");
     final Lumigames plugin;
     final GameEngine engine;
@@ -78,15 +80,23 @@ final class GameListener implements Listener {
         if (entity instanceof TNTPrimed tnt && tnt.getSource() instanceof Player p) return p;
         return null;
     }
+    private boolean validProjectile(Projectile shot, Session attacker, Session victim) {
+        var data = shot.getPersistentDataContainer();
+        String origin = data.get(PROJECTILE_ARENA, PersistentDataType.STRING);
+        if (victim == null) return origin == null;
+        // The shooter can leave and rejoin the same arena before the projectile lands.
+        return victim.arena.id.equals(origin) && attacker != null
+            && attacker.projectileSession.equals(data.get(PROJECTILE_SESSION, PersistentDataType.STRING));
+    }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void damage(EntityDamageEvent e) {
         if (!(e.getEntity() instanceof Player p)) return;
         Session victim = engine.session(p);
         Player killer = e instanceof EntityDamageByEntityEvent by ? attacker(by.getDamager()) : null;
         Session attacker = killer == null ? null : engine.session(killer);
-        if (e instanceof EntityDamageByEntityEvent hit && hit.getDamager() instanceof Projectile projectile) {
-            String origin = projectile.getPersistentDataContainer().get(PROJECTILE_ARENA, org.bukkit.persistence.PersistentDataType.STRING);
-            if (origin != null && (victim == null || !victim.arena.id.equals(origin))) { e.setCancelled(true); return; }
+        if (e instanceof EntityDamageByEntityEvent hit && hit.getDamager() instanceof Projectile projectile
+            && !validProjectile(projectile, attacker, victim)) {
+            e.setCancelled(true); return;
         }
         if (victim == null) { if (attacker != null || engine.pending(p)) e.setCancelled(true); return; }
         if (!engine.active(victim)) { e.setCancelled(true); return; }
@@ -208,11 +218,17 @@ final class GameListener implements Listener {
     @EventHandler(ignoreCancelled = true) public void portal(PlayerPortalEvent e) { if (engine.pending(e.getPlayer())) { e.setCancelled(true); plugin.sync(() -> engine.leave(e.getPlayer())); } }
     @EventHandler(ignoreCancelled = true) public void entityInteract(PlayerInteractEntityEvent e) { if (engine.pending(e.getPlayer()) || arena(e.getRightClicked().getLocation()) != null) e.setCancelled(true); }
     @EventHandler(ignoreCancelled = true) public void armorStand(PlayerArmorStandManipulateEvent e) { if (engine.pending(e.getPlayer()) || arena(e.getRightClicked().getLocation()) != null) e.setCancelled(true); }
-    @EventHandler(ignoreCancelled = true) public void entityDamage(EntityDamageByEntityEvent e) { Player p = attacker(e.getDamager()); if (!(e.getEntity() instanceof Player) && (arena(e.getEntity().getLocation()) != null || p != null && engine.pending(p))) e.setCancelled(true); }
+    @EventHandler(ignoreCancelled = true) public void entityDamage(EntityDamageByEntityEvent e) {
+        if (e.getEntity() instanceof Player) return;
+        Player p = attacker(e.getDamager());
+        if (arena(e.getEntity().getLocation()) != null || p != null && engine.pending(p)
+            || e.getDamager() instanceof Projectile shot && shot.getPersistentDataContainer().has(PROJECTILE_ARENA)) e.setCancelled(true);
+    }
     @EventHandler(ignoreCancelled = true) public void projectile(ProjectileLaunchEvent e) {
         if (!(e.getEntity().getShooter() instanceof Player p) || !engine.pending(p)) return;
         Session s = engine.session(p);
         if (!engine.active(s)) { e.setCancelled(true); return; }
+        e.getEntity().getPersistentDataContainer().set(PROJECTILE_SESSION, PersistentDataType.STRING, s.projectileSession);
         e.getEntity().getPersistentDataContainer().set(PROJECTILE_ARENA, org.bukkit.persistence.PersistentDataType.STRING, s.arena.id);
         if (s.arena.infiniteAmmo && (e.getEntity() instanceof Snowball || e.getEntity() instanceof Egg)) {
             Material type = e.getEntity() instanceof Snowball ? Material.SNOWBALL : Material.EGG;
