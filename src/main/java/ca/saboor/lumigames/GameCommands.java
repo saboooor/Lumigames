@@ -266,7 +266,9 @@ final class GameCommands implements CommandExecutor, TabCompleter {
             case "red-spawn" -> a.redSpawn = l; case "blue-spawn" -> a.blueSpawn = l;
             case "red-flag" -> a.redFlag = l; case "blue-flag" -> a.blueFlag = l;
             case "treasure" -> {
-                BlockTarget target = target(p); a.treasures.add(target.location());
+                Location treasure = target(p).location();
+                if (a.treasures.stream().anyMatch(existing -> Arena.sameBlock(existing, treasure))) throw new IllegalArgumentException("That block is already a treasure.");
+                a.treasures.add(treasure);
             }
             default -> throw new IllegalArgumentException("Positions: " + POSITIONS);
         }
