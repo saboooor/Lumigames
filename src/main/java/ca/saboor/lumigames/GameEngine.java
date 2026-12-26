@@ -51,8 +51,9 @@ final class GameEngine {
         p.closeInventory();
         Session s = new Session(p.getUniqueId(), a, PlayerSnapshot.capture(p)); s.spectator = spectate;
         if (a.mode == Arena.Mode.SOLO) { s.checkpoint = store.checkpoint(s.player, a.id);
-            if (s.checkpoint != null && a.checkpoints.containsKey(s.checkpoint)) {
-                s.previousElapsed = store.elapsed(s.player, a.id);
+            long elapsed = store.elapsed(s.player, a.id);
+            if (s.checkpoint != null && a.checkpoints.containsKey(s.checkpoint) && !a.expired(elapsed)) {
+                s.previousElapsed = elapsed;
                 s.checkpointSpawn = a.checkpointSpawn(s.checkpoint, store.checkpointSpawn(s.player, a.id));
             }
             else s.checkpoint = null; }

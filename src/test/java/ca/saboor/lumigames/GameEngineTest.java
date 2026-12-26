@@ -141,6 +141,17 @@ class GameEngineTest {
         arena.mode = Arena.Mode.SOLO; arena.duration = 0; menus.detail(p, arena);
         verify(menus).show(eq(p), eq(arena.name), contains("Saved · 2s"), anyList());
     }
+    @Test void expiredPreviewAndActualJoinAgreeAtTheTimeLimit() throws Exception {
+        Player p = player(); arena.checkpoints.put("first", new Location(world, 3, 65, 3));
+        store.checkpoint(p.getUniqueId(), arena.id, "first", arena.duration * 1000L);
+        Menus menus = spy(new Menus(plugin));
+        doNothing().when(menus).show(eq(p), anyString(), anyString(), anyList());
+        menus.detail(p, arena);
+        verify(menus).show(eq(p), eq(arena.name), contains("Next checkpoint · first"), anyList());
+        engine.join(p, arena, false);
+        assertEquals(arena.start, engine.spawn(engine.session(p)));
+        engine.tick(); assertNotNull(engine.session(p));
+    }
     @Test void raceControlsOnlyShowElapsedTimeForActiveRacers() {
         arena.mode = Arena.Mode.RACE; arena.minPlayers = 2; arena.lobby = arena.start;
         Player a = player(), b = player(), observer = player();

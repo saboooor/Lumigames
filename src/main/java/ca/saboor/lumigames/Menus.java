@@ -88,7 +88,7 @@ final class Menus {
             String saved = plugin.store.checkpoint(p.getUniqueId(), a.id);
             if (saved != null && a.checkpoints.containsKey(saved)) {
                 long elapsed = plugin.store.elapsed(p.getUniqueId(), a.id);
-                if (!a.timed() || elapsed < a.duration * 1000L) {
+                if (!a.expired(elapsed)) {
                     checkpoint = saved;
                     status = "Saved · " + elapsed / 1000 + "s";
                 }
