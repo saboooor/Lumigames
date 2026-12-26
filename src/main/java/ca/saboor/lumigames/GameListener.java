@@ -1,5 +1,6 @@
 package ca.saboor.lumigames;
 
+import com.destroystokyo.paper.event.player.PlayerLaunchProjectileEvent;
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.block.*;
@@ -214,14 +215,33 @@ final class GameListener implements Listener {
         Session s = engine.session(p);
         if (!engine.active(s)) { e.setCancelled(true); return; }
         e.getEntity().getPersistentDataContainer().set(PROJECTILE_ARENA, org.bukkit.persistence.PersistentDataType.STRING, s.arena.id);
-        if (s.arena.infiniteAmmo && (e.getEntity() instanceof Snowball || e.getEntity() instanceof Egg)) {
-            Material type = e.getEntity() instanceof Snowball ? Material.SNOWBALL : Material.EGG;
-            plugin.sync(() -> { if (engine.session(p) == s && engine.active(s)) p.getInventory().addItem(new org.bukkit.inventory.ItemStack(type)); });
-        }
+    }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void throwAmmo(PlayerLaunchProjectileEvent e) {
+        if (!(e.getProjectile() instanceof Snowball || e.getProjectile() instanceof Egg)) return;
+        Session s = engine.session(e.getPlayer());
+        if (engine.active(s) && s.arena.infiniteAmmo) e.setShouldConsume(false);
     }
     @EventHandler(ignoreCancelled = true) public void splash(PotionSplashEvent e) { for (LivingEntity entity : e.getAffectedEntities()) if (entity instanceof Player p && engine.pending(p)) e.setIntensity(entity, 0); }
     @EventHandler(ignoreCancelled = true) public void cloud(AreaEffectCloudApplyEvent e) { e.getAffectedEntities().removeIf(entity -> entity instanceof Player p && engine.pending(p)); }
-    @EventHandler(ignoreCancelled = true) public void bow(EntityShootBowEvent e) { if (e.getEntity() instanceof Player p) { Session s = engine.session(p); if (engine.active(s) && s.arena.infiniteAmmo) e.setConsumeItem(false); } }
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void bow(EntityShootBowEvent e) {
+        if (!(e.getEntity() instanceof Player p) || !(e.getProjectile() instanceof AbstractArrow arrow)) return;
+        Session s = engine.session(p);
+        if (!engine.active(s) || !s.arena.infiniteAmmo || e.getBow() == null || e.getBow().getType() != Material.BOW) return;
+        // Paper draws ammo before this event. Infinity and extra projectiles already prevent pickup.
+        var ammo = e.getConsumable();
+        if (ammo == null || ammo.isEmpty() || arrow.getPickupStatus() != AbstractArrow.PickupStatus.ALLOWED) return;
+        arrow.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+        var inventory = p.getInventory();
+        var offHand = inventory.getItemInOffHand();
+        if (offHand.isSimilar(ammo) && offHand.getAmount() < offHand.getMaxStackSize()) {
+            inventory.setItemInOffHand(offHand.asQuantity(offHand.getAmount() + 1));
+            return;
+        }
+        var leftover = inventory.addItem(ammo.asOne());
+        if (!leftover.isEmpty() && offHand.isEmpty()) inventory.setItemInOffHand(leftover.get(0));
+    }
     @EventHandler(ignoreCancelled = true) public void explode(EntityExplodeEvent e) { e.blockList().removeIf(b -> arena(b.getLocation()) != null); }
     @EventHandler(ignoreCancelled = true) public void blockExplode(BlockExplodeEvent e) { e.blockList().removeIf(b -> arena(b.getLocation()) != null); }
     @EventHandler(ignoreCancelled = true) public void fluid(BlockFromToEvent e) { if (arena(e.getBlock().getLocation()) != null || arena(e.getToBlock().getLocation()) != null) e.setCancelled(true); }
