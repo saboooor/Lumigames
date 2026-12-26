@@ -130,6 +130,13 @@ final class GameEngine {
             Files.deleteIfExists(recovery(p.getUniqueId()).toPath()); return true;
         } catch (Exception e) { plugin.failure(p, "Recovery is pending; your saved state has been kept", e); return false; }
     }
+    private void restoreLogin(Player p) {
+        LoginRecovery saved = loginRetries.get(p.getUniqueId());
+        if (saved != null && restore(p, saved.snapshot(), saved.destination())) {
+            loginRetries.remove(p.getUniqueId(), saved);
+            plugin.message(p, "Recovered your saved state from a previous minigame.");
+        }
+    }
     void recover(Player p) {
         if (session(p) != null) { if (session(p).restoring) leave(p); return; }
         UUID id = p.getUniqueId();
@@ -141,14 +148,8 @@ final class GameEngine {
             Location destination = yaml.getLocation("return", snapshot.location());
             // A reconnect has no live Session. Retry only a validated snapshot, without rereading YAML every tick.
             loginRetries.put(id, new LoginRecovery(snapshot, destination));
-            restoreLogin(p, loginRetries.get(id));
+            restoreLogin(p);
         } catch (Exception e) { plugin.failure(p, "Could not read your recovery file. Ask an administrator; it has been preserved", e); }
-    }
-    private void restoreLogin(Player p, LoginRecovery saved) {
-        if (restore(p, saved.snapshot(), saved.destination())) {
-            loginRetries.remove(p.getUniqueId());
-            plugin.message(p, "Recovered your saved state from a previous minigame.");
-        }
     }
     boolean pending(Player p) { return session(p) != null || recovery(p.getUniqueId()).exists(); }
     void disconnect(Player p) {
@@ -169,7 +170,7 @@ final class GameEngine {
         for (UUID id : List.copyOf(loginRetries.keySet())) {
             Player p = Bukkit.getPlayer(id);
             if (p == null || sessions.containsKey(id) || !recovery(id).exists()) loginRetries.remove(id);
-            else restoreLogin(p, loginRetries.get(id));
+            else restoreLogin(p);
         }
         for (Match m : List.copyOf(matches.values())) {
             if (m.arena.solo()) continue;
