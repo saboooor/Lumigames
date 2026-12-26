@@ -241,7 +241,7 @@ Line 2 actions: `join`, `spectate`, `leave`/`quit`, `checkpoint`, `finish`, `rev
 ## Persistence and recovery
 
 - `arenas.yml`: arena settings, locations, loadouts, effects and winner commands.
-- `progress.yml`: checkpoint IDs, selected checkpoint spawn locations, elapsed course time, plays, wins, kills, deaths and best completion times. Checkpoints and wins save immediately; other counters also save periodically and on shutdown.
+- `progress.yml` stores solo checkpoint IDs, selected spawns, elapsed course time, plays, wins, kills, deaths and best completion times. Solo checkpoints and wins save immediately. Other counters also save periodically and on shutdown. Race checkpoints stay in memory for the current match.
 - `recovery/<player UUID>.yml`: original inventory and equipment, location, game mode, experience, health, hunger, effects, flight and related survival state. Written atomically before entry. Recovery files are deleted only after restoration and `Player.saveData()` succeed.
 - `rollback/<arena>.log`: append-before-change block data journal. Replayed when a match ends and at startup after a crash. Missing worlds keep their logs; load those worlds and run `/lg admin recover`.
 
