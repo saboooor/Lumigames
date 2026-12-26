@@ -113,6 +113,48 @@ class GameEngineTest {
         Store reloaded = new Store(plugin); reloaded.load(); assertEquals("one", reloaded.checkpoint(p.getUniqueId(), arena.id));
         engine.join(p, arena, false); assertEquals(new Location(world, 3, 65, 3), engine.spawn(engine.session(p)));
     }
+    @Test void courseDialogsShowSavedProgressAndTheNextRequiredStage() throws Exception {
+        Player p = player();
+        arena.checkpoints.put("z", new Location(world, 3, 65, 3)); arena.checkpoints.put("a", new Location(world, 5, 65, 5));
+        store.checkpoint(p.getUniqueId(), arena.id, "z", 42000);
+        Menus menus = spy(new Menus(plugin));
+        doNothing().when(menus).show(eq(p), anyString(), anyString(), anyList());
+        menus.detail(p, arena);
+        verify(menus).show(eq(p), eq(arena.name), argThat(text -> text.contains("Saved · 42s")
+            && text.contains("1/2 · z") && text.contains("Next checkpoint · a")), anyList());
+        engine.join(p, arena, false); engine.finish(p);
+        verify(plugin).error(p, "Visit checkpoint a before finishing.");
+        engine.checkpoint(p, "a"); menus.playing(p, engine.session(p));
+        verify(menus).show(eq(p), eq(arena.name), argThat(text -> text.contains("Elapsed")
+            && text.contains("2/2 · a") && text.contains("Next · Finish")), anyList());
+    }
+    @Test void coursePreviewIgnoresDeletedExpiredAndRaceSaves() throws Exception {
+        Player p = player(); arena.checkpoints.put("first", new Location(world, 3, 65, 3));
+        Menus menus = spy(new Menus(plugin));
+        doNothing().when(menus).show(eq(p), anyString(), anyString(), anyList());
+        store.checkpoint(p.getUniqueId(), arena.id, "gone", 2000); menus.detail(p, arena);
+        store.checkpoint(p.getUniqueId(), arena.id, "first", arena.duration * 1000L); menus.detail(p, arena);
+        arena.mode = Arena.Mode.RACE; store.checkpoint(p.getUniqueId(), arena.id, "first", 2000); menus.detail(p, arena);
+        verify(menus, times(3)).show(eq(p), eq(arena.name), argThat(text -> text.contains("0/1")
+            && text.contains("Next checkpoint · first") && !text.contains("Saved ·")), anyList());
+        assertEquals("first", store.checkpoint(p.getUniqueId(), arena.id));
+        arena.mode = Arena.Mode.SOLO; arena.duration = 0; menus.detail(p, arena);
+        verify(menus).show(eq(p), eq(arena.name), contains("Saved · 2s"), anyList());
+    }
+    @Test void raceControlsOnlyShowElapsedTimeForActiveRacers() {
+        arena.mode = Arena.Mode.RACE; arena.minPlayers = 2; arena.lobby = arena.start;
+        Player a = player(), b = player(), observer = player();
+        Menus menus = spy(new Menus(plugin));
+        doNothing().when(menus).show(any(Player.class), anyString(), anyString(), anyList());
+        engine.join(a, arena, false); engine.join(b, arena, false); engine.join(observer, arena, true);
+        menus.playing(a, engine.session(a));
+        verify(menus).show(eq(a), eq(arena.name), contains("Each race starts fresh."), anyList());
+        engine.start(engine.match(arena));
+        menus.playing(a, engine.session(a)); menus.playing(observer, engine.session(observer));
+        verify(menus).show(eq(a), eq(arena.name), argThat(text -> text.contains("Elapsed")
+            && text.contains("Next · Finish") && !text.contains("0/0")), anyList());
+        verify(menus).show(eq(observer), eq(arena.name), eq("Spectating"), anyList());
+    }
     @Test void finishCannotSkipCheckpointsAndClearsProgressAfterWin() {
         Player p = player(); arena.checkpoints.put("one", new Location(world, 3, 65, 3));
         engine.join(p, arena, false); engine.finish(p); assertNotNull(engine.session(p)); assertEquals(0, store.stat(p.getUniqueId(), arena.id, "wins"));

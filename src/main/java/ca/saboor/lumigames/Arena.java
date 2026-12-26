@@ -43,6 +43,19 @@ final class Arena {
         return a != null && b != null && Objects.equals(a.getWorld(), b.getWorld()) && a.getBlockX() == b.getBlockX() && a.getBlockY() == b.getBlockY() && a.getBlockZ() == b.getBlockZ();
     }
     static boolean pressurePlate(Material material) { return material.name().endsWith("_PRESSURE_PLATE"); }
+    boolean course() { return mode == Mode.SOLO || mode == Mode.RACE; }
+    record CourseProgress(int completed, String next) {}
+    CourseProgress courseProgress(String checkpoint) {
+        Iterator<String> stages = checkpoints.keySet().iterator();
+        int completed = 0;
+        if (checkpoint != null && checkpoints.containsKey(checkpoint)) {
+            while (stages.hasNext()) {
+                completed++;
+                if (checkpoint.equals(stages.next())) break;
+            }
+        }
+        return new CourseProgress(completed, stages.hasNext() ? stages.next() : null);
+    }
     record CheckpointPlate(String id, Location spawn) {}
     CheckpointPlate checkpointAt(Location location) {
         for (var entry : checkpoints.entrySet()) {
