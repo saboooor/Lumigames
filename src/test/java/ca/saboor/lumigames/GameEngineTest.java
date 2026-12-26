@@ -297,6 +297,36 @@ class GameEngineTest {
         when(event.getPlayer()).thenReturn(p); when(event.getAction()).thenReturn(org.bukkit.event.block.Action.PHYSICAL); when(event.getClickedBlock()).thenReturn(block);
         new GameListener(plugin).interact(event); assertEquals(plates[1], engine.spawn(engine.session(p)));
     }
+    @Test void rejectedTreasureEditKeepsEnabledArenaPlayable() throws Exception {
+        arena.mode = Arena.Mode.TREASURE;
+        arena.treasures.add(arena.start);
+        GameCommands commands = new GameCommands(plugin);
+        Player admin = player();
+        assertThrows(IllegalArgumentException.class, () -> commands.admin(admin, new String[]{"clear-treasures", arena.id}));
+        Arena restored = store.arenas.get(arena.id);
+        assertEquals(List.of(arena.start), restored.treasures);
+        assertTrue(restored.problems().isEmpty());
+        commands.admin(admin, new String[]{"option", arena.id, "name", "Hunt"});
+        Store loaded = new Store(plugin); loaded.load();
+        assertEquals(List.of(arena.start), loaded.arenas.get(arena.id).treasures);
+    }
+    @Test void failedArenaWritesKeepOriginalPlateOrderAndRewards() throws Exception {
+        Location[] plates = linkedPlates();
+        arena.rewards.add("give {player} diamond");
+        Player admin = player();
+        var block = mock(org.bukkit.block.Block.class);
+        when(block.getType()).thenReturn(Material.STONE_PRESSURE_PLATE);
+        when(block.getLocation()).thenReturn(plates[0]);
+        when(admin.getTargetBlockExact(6)).thenReturn(block);
+        GameCommands commands = new GameCommands(plugin);
+        Files.createDirectory(dir.resolve("arenas.yml"));
+        assertThrows(java.io.IOException.class, () -> commands.admin(admin, new String[]{"unlink-checkpoint", arena.id, "one"}));
+        assertThrows(java.io.IOException.class, () -> commands.admin(admin, new String[]{"reward", arena.id, "clear"}));
+        Arena restored = store.arenas.get(arena.id);
+        assertEquals(List.of(plates), restored.checkpointPlates.get("one"));
+        assertEquals(plates[0], restored.checkpoints.get("one"));
+        assertEquals(List.of("give {player} diamond"), restored.rewards);
+    }
     @Test void linkCommandsAddSeveralPlatesAndRejectCrossCheckpointLinks() throws Exception {
         Player admin = player(); var block = mock(org.bukkit.block.Block.class); when(block.getType()).thenReturn(Material.OAK_PRESSURE_PLATE);
         when(block.getLocation()).thenReturn(new Location(world, 3, 65, 3)); when(admin.getTargetBlockExact(6)).thenReturn(block);
