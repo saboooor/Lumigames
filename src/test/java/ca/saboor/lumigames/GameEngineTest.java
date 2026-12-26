@@ -170,6 +170,22 @@ class GameEngineTest {
         engine.disconnect(p); engine.recover(p);
         assertFalse(engine.pending(p)); assertEquals(1, store.stat(id, arena.id, "wins"));
     }
+    @Test void changedRewardCommandsCannotApplyToAnEarlierDisconnectedWin() throws Exception {
+        Player p = player(), admin = player();
+        arena.rewards.add("give {player} gold_ingot");
+        engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.finish(p); engine.disconnect(p);
+        GameCommands commands = new GameCommands(plugin);
+        commands.admin(admin, new String[]{"reward", arena.id, "clear"});
+        commands.admin(admin, new String[]{"reward", arena.id, "give", "{player}", "diamond"});
+        engine.recover(p); engine.disconnect(p);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        engine.recover(p);
+        assertFalse(engine.pending(p)); verify(p).saveData();
+        assertEquals(1, store.stat(p.getUniqueId(), arena.id, "wins"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+    }
     @Test void replacementArenaCannotPayAnOldWinOrBlockInventoryRecovery() {
         Player p = player(); engine.join(p, arena, false);
         when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);

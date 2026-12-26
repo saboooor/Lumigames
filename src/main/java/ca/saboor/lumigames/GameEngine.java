@@ -13,7 +13,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.title.Title;
 
 final class GameEngine {
-    private record PendingWin(Arena arena, long finishTime) {}
+    private record PendingWin(Arena arena, long finishTime, List<String> rewards) {}
     private final Map<UUID, PendingWin> disconnectedWins = new HashMap<>();
     final Lumigames plugin;
     final Store store;
@@ -137,7 +137,7 @@ final class GameEngine {
         try {
             var yaml = DataFiles.read(f);
             PlayerSnapshot snapshot = PlayerSnapshot.load(Objects.requireNonNull(yaml.getConfigurationSection("snapshot")));
-            PendingWin win = disconnectedWins.remove(p.getUniqueId());
+            PendingWin win = disconnectedWins.get(p.getUniqueId());
             if (win != null && store.arenas.get(yaml.getString("arena")) == win.arena()) {
                 Session s = new Session(p.getUniqueId(), win.arena(), snapshot);
                 s.returnLocation = yaml.getLocation("return", snapshot.location());
@@ -146,7 +146,10 @@ final class GameEngine {
                 leave(p);
                 return;
             }
-            if (win != null) plugin.getLogger().warning("Arena changed before recovery. Withheld pending win for " + p.getUniqueId() + " in " + win.arena().id);
+            if (win != null) {
+                disconnectedWins.remove(p.getUniqueId());
+                plugin.getLogger().warning("Arena changed before recovery. Withheld pending win for " + p.getUniqueId() + " in " + win.arena().id);
+            }
             Location destination = yaml.getLocation("return", snapshot.location());
             if (restore(p, snapshot, destination)) plugin.message(p, "Recovered your saved state from a previous minigame.");
         } catch (Exception e) { plugin.failure(p, "Could not read your recovery file. Ask an administrator; it has been preserved", e); }
@@ -155,7 +158,8 @@ final class GameEngine {
     void disconnect(Player p) {
         // Keep only the result. Reload the original inventory from the journal at login.
         Session s = session(p);
-        if (s != null && s.pendingWin) disconnectedWins.put(s.player, new PendingWin(s.arena, s.finishTime));
+        if (s != null && s.pendingWin)
+            disconnectedWins.putIfAbsent(s.player, new PendingWin(s.arena, s.finishTime, List.copyOf(s.arena.rewards)));
         leave(p);
         sessions.remove(p.getUniqueId()); // The on-disk journal survives failed restores.
     }
@@ -252,9 +256,14 @@ final class GameEngine {
         leave(p);
     }
     void completeWin(Player p, Session s) {
-        disconnectedWins.remove(s.player);
+        PendingWin pending = disconnectedWins.remove(s.player);
         try { store.win(s.player, s.arena.id, s.finishTime); }
         catch (IOException e) { plugin.failure(p, "Could not save your result; rewards were withheld", e); return; }
+        if (pending != null && !pending.rewards().equals(s.arena.rewards)) {
+            plugin.message(p, "Your win was saved. The arena's rewards changed during recovery.");
+            plugin.getLogger().warning("Withheld changed reward commands for " + s.player + " in " + s.arena.id);
+            return;
+        }
         plugin.message(p, "You won " + s.arena.name + " in " + s.finishTime / 1000.0 + "s!");
         for (String command : s.arena.rewards) Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command.replace("{player}", p.getName()).replace("{uuid}", s.player.toString()).replace("{arena}", s.arena.id));
     }
