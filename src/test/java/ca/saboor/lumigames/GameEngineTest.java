@@ -366,6 +366,35 @@ class GameEngineTest {
         arena.checkpoints.put("one", new Location(world, 3, 65, 3));
         engine.join(p, arena, false); assertNull(engine.session(p).checkpoint);
     }
+    @Test void raceProgressStaysInTheMatchWhileResultsStillPersist() throws Exception {
+        arena.mode = Arena.Mode.RACE; arena.minPlayers = 2; arena.lobby = arena.start;
+        Location[] plates = linkedPlates();
+        Player a = player(), b = player();
+        engine.join(a, arena, false); engine.join(b, arena, false); engine.start(engine.match(arena));
+        engine.checkpoint(a, "one", plates[0]); engine.checkpoint(a, "one", plates[1]);
+        engine.assignCheckpoint(b.getUniqueId(), arena, "one", plates[0]);
+        assertEquals(plates[1], engine.spawn(engine.session(a)));
+        assertEquals(plates[0], engine.spawn(engine.session(b)));
+        assertFalse(Files.exists(dir.resolve("progress.yml")));
+        assertNull(store.checkpoint(a.getUniqueId(), arena.id));
+        assertNull(store.checkpoint(b.getUniqueId(), arena.id));
+        engine.finish(a);
+        Store loaded = new Store(plugin); loaded.load();
+        assertEquals(1, loaded.stat(a.getUniqueId(), arena.id, "wins"));
+        assertNull(loaded.checkpoint(b.getUniqueId(), arena.id));
+        engine.join(b, arena, false);
+        assertEquals(arena.start, engine.spawn(engine.session(b)));
+    }
+    @Test void diskFailureDoesNotPreventVisitingOrAssigningRaceStages() throws Exception {
+        arena.mode = Arena.Mode.RACE; arena.minPlayers = 2; arena.lobby = arena.start;
+        Location[] plates = linkedPlates(); Player a = player(), b = player();
+        engine.join(a, arena, false); engine.join(b, arena, false); engine.start(engine.match(arena));
+        Files.createDirectory(dir.resolve("progress.yml"));
+        engine.checkpoint(a, "one", plates[0]);
+        assertEquals("one", engine.session(a).checkpoint);
+        engine.assignCheckpoint(a.getUniqueId(), arena, "one", plates[1]);
+        assertEquals(plates[1], engine.spawn(engine.session(a)));
+    }
     @Test void countdownCancelsWhenTooFewPlayersRemain() {
         arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start;
         Player a = player(), b = player(); engine.join(a, arena, false); engine.join(b, arena, false);

@@ -311,9 +311,8 @@ final class GameEngine {
         if (spawn == null || !s.arena.inside(spawn)) return;
         // Moving across one plate must not write to disk every movement tick.
         if (Objects.equals(id, s.checkpoint) && Objects.equals(spawn, s.checkpointSpawn)) return;
-        try { store.checkpoint(s.player, s.arena.id, id, spawn, s.elapsed()); }
+        try { applyCheckpoint(s.player, s.arena, s, id, spawn); }
         catch (IOException e) { plugin.failure(p, "Could not save checkpoint; try again", e); return; }
-        s.checkpoint = id; s.checkpointSpawn = spawn;
         p.playSound(p.getLocation(), "minecraft:block.amethyst_block.chime", 1, 1.3f);
         plugin.message(p, "Checkpoint saved · " + id);
     }
@@ -326,9 +325,15 @@ final class GameEngine {
         boolean playing = session != null && session.arena == arena;
         if (playing && !active(session)) throw new IllegalArgumentException("That player is spectating, waiting or recovering; their checkpoint cannot be changed now.");
         if (!playing && arena.mode == Arena.Mode.RACE) throw new IllegalArgumentException("The player must be actively racing in this arena.");
-        long elapsed = playing ? session.elapsed() : store.elapsed(player, arena.id);
-        store.checkpoint(player, arena.id, id, destination, elapsed);
-        if (playing) { session.checkpoint = id; session.checkpointSpawn = destination; }
+        applyCheckpoint(player, arena, playing ? session : null, id, destination);
+    }
+    private void applyCheckpoint(UUID player, Arena arena, Session session, String id, Location destination) throws IOException {
+        // Only solo courses resume. Race spawns live for the duration of this session.
+        if (arena.mode == Arena.Mode.SOLO) {
+            long elapsed = session == null ? store.elapsed(player, arena.id) : session.elapsed();
+            store.checkpoint(player, arena.id, id, destination, elapsed);
+        }
+        if (session != null) { session.checkpoint = id; session.checkpointSpawn = destination; }
     }
     void revert(Player p) {
         Session s = session(p); if (!active(s)) { plugin.error(p, "You are not playing an active game."); return; }
