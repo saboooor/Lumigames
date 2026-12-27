@@ -68,6 +68,83 @@ class GameEngineTest {
         assertEquals(16, yaml.getDouble("snapshot.health"));
         assertEquals(50, yaml.getLocation("return").getBlockX());
     }
+    @Test void rejectedSoloSpectatorLeavesArenaEditable() {
+        Player p = player();
+        engine.join(p, arena, true);
+        assertTrue(engine.matches.isEmpty());
+        assertFalse(engine.pending(p));
+        assertDoesNotThrow(() -> new GameCommands(plugin).editable(arena));
+    }
+    @Test void soloEntryOnlyTeleportsAndEquipsOnce() {
+        Player p = player();
+        engine.join(p, arena, false);
+        verify(p).teleport(arena.start, TeleportCause.PLUGIN);
+        verify(p.getInventory()).clear();
+        verify(p).showTitle(any(net.kyori.adventure.title.Title.class));
+        assertEquals(1, store.stat(p.getUniqueId(), arena.id, "plays"));
+    }
+    @Test void lateJoinSkipsLobbyAndSpectatorDoesNotReceiveAPlay() {
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lateJoin = true;
+        arena.lobby = new Location(world, 3, 65, 2);
+        Player first = player(), second = player(), late = player(), observer = player();
+        engine.join(first, arena, false); engine.join(second, arena, false);
+        verify(first).teleport(arena.lobby, TeleportCause.PLUGIN);
+        verify(first, never()).showTitle(any(net.kyori.adventure.title.Title.class));
+        engine.start(engine.match(arena));
+        engine.join(late, arena, false); engine.join(observer, arena, true);
+        verify(late).teleport(arena.start, TeleportCause.PLUGIN);
+        verify(late, never()).teleport(arena.lobby, TeleportCause.PLUGIN);
+        verify(late.getInventory()).clear();
+        verify(late).showTitle(any(net.kyori.adventure.title.Title.class));
+        verify(observer, never()).showTitle(any(net.kyori.adventure.title.Title.class));
+        assertEquals(0, store.stat(observer.getUniqueId(), arena.id, "plays"));
+    }
+    @Test void leaveDuringEntryTeleportDoesNotReequipAfterRestoration() {
+        Player p = player();
+        when(p.teleport(eq(arena.start), eq(TeleportCause.PLUGIN))).thenAnswer(call -> { engine.leave(p); return true; });
+        engine.join(p, arena, false);
+        assertFalse(engine.pending(p));
+        verify(p.getInventory(), never()).clear();
+        verify(p).saveData();
+        assertEquals(0, store.stat(p.getUniqueId(), arena.id, "plays"));
+    }
+    @Test void stoppingDuringFirstSpawnCannotTeleportLaterPlayersBackIntoTheArena() {
+        arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = new Location(world, 3, 65, 3);
+        Player first = player(), next = player();
+        engine.join(first, arena, false); engine.join(next, arena, false);
+        Match match = engine.match(arena);
+        clearInvocations(next, next.getInventory());
+        when(first.teleport(arena.start, TeleportCause.PLUGIN)).thenAnswer(call -> {
+            engine.end(match, Set.of());
+            return true;
+        });
+        engine.start(match);
+        verify(next).saveData();
+        verify(next, never()).teleport(arena.start, TeleportCause.PLUGIN);
+        verify(next.getInventory(), never()).clear();
+        assertFalse(engine.pending(next)); assertTrue(engine.matches.isEmpty());
+    }
+    @Test void leaveDuringPreparationCannotOverwriteRestoredStateWithTheKit() {
+        Player p = player();
+        doAnswer(call -> { engine.leave(p); return null; }).when(p).setGameMode(GameMode.ADVENTURE);
+        engine.join(p, arena, false);
+        assertFalse(engine.pending(p));
+        var order = inOrder(p.getInventory(), p);
+        order.verify(p).saveData();
+        order.verify(p.getInventory(), never()).setContents(any());
+        verify(p, never()).showTitle(any(net.kyori.adventure.title.Title.class));
+        assertEquals(0, store.stat(p.getUniqueId(), arena.id, "plays"));
+    }
+    @Test void failedPreparationRestoresPlayerAndReleasesArena() {
+        Player p = player();
+        PlayerInventory inventory = p.getInventory();
+        doThrow(new IllegalStateException("loadout failed")).when(inventory).clear();
+        engine.join(p, arena, false);
+        assertFalse(engine.pending(p));
+        assertTrue(engine.matches.isEmpty());
+        verify(p).saveData();
+        assertEquals(0, store.stat(p.getUniqueId(), arena.id, "plays"));
+    }
     @Test void leaveRestoresOriginalLocationInventoryAndPlayerData() {
         Player p = player(); engine.join(p, arena, false); clearInvocations(p, p.getInventory());
         engine.leave(p);
@@ -170,6 +247,7 @@ class GameEngineTest {
     @Test void failedRecoverySaveNeverChangesInventory() throws Exception {
         Player p = player(); Files.writeString(dir.resolve("recovery"), "not a directory");
         engine.join(p, arena, false);
+        assertTrue(engine.matches.isEmpty());
         assertNull(engine.session(p)); verify(p.getInventory(), never()).clear();
         verify(p, never()).teleport(any(Location.class), any(TeleportCause.class));
     }

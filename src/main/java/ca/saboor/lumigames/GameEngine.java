@@ -53,9 +53,8 @@ final class GameEngine {
         if (p.isDead() || p.isInsideVehicle() || !p.getPassengers().isEmpty()) { plugin.error(p, "Respawn and leave your vehicle before joining."); return; }
         if (!a.enabled || !a.problems().isEmpty()) { plugin.error(p, "This arena is unavailable or needs setup."); return; }
         if (journals.containsKey(a.id) && journals.get(a.id).pending() && !matches.containsKey(a.id)) { plugin.error(p, "Arena rollback is pending. Ask an administrator to load its world and recover it."); return; }
-        Match m = match(a);
-        long count = m.players.stream().map(sessions::get).filter(Objects::nonNull).filter(s -> !s.spectator).count();
-        if (!spectate && (count >= a.maxPlayers || !a.solo() && m.phase == Match.Phase.RUNNING && !a.lateJoin)) { plugin.error(p, "This match is full or already running."); return; }
+        Match existing = matches.get(a.id);
+        if (!spectate && existing != null && (players(existing).size() >= a.maxPlayers || !a.solo() && existing.phase == Match.Phase.RUNNING && !a.lateJoin)) { plugin.error(p, "This match is full or already running."); return; }
         if (spectate && a.solo()) { plugin.error(p, "This arena does not support spectators."); return; }
         p.closeInventory();
         Session s = new Session(p.getUniqueId(), a, PlayerSnapshot.capture(p)); s.spectator = spectate;
@@ -65,16 +64,15 @@ final class GameEngine {
                 s.checkpointSpawn = a.checkpointSpawn(s.checkpoint, store.checkpointSpawn(s.player, a.id));
             }
             else s.checkpoint = null; }
-        if (a.teams) s.team = chooseTeam(m);
         try { journal(s); } catch (IOException e) { plugin.failure(p, "Could not save your inventory; join cancelled", e); return; }
+        Match m = match(a);
+        if (a.teams) s.team = chooseTeam(m);
         sessions.put(s.player, s); m.players.add(s.player);
         Location spawn = spectate ? (a.spectator == null ? a.start : a.spectator)
             : a.solo() || m.phase == Match.Phase.RUNNING ? spawn(s) : a.lobby;
-        if (!teleport(p, spawn)) { plugin.error(p, "Entry teleport failed. Restoring your state."); leave(p); return; }
-        prepare(p, s, spectate);
-        store.increment(s.player, a.id, "plays");
+        if (!enter(p, s, spawn)) return;
+        if (!spectate) store.increment(s.player, a.id, "plays");
         plugin.message(p, "Joined " + a.name + ". /lg opens your game controls; /lg leave returns you.");
-        if (a.solo() || m.phase == Match.Phase.RUNNING) startPlayer(p, s);
     }
     String chooseTeam(Match m) {
         long red = m.players.stream().map(sessions::get).filter(Objects::nonNull).filter(s -> !s.spectator && s.team.equals("red")).count();
@@ -88,6 +86,16 @@ final class GameEngine {
         return s.arena.start.clone();
     }
     void prepare(Player p, Session s, boolean spectator) {
+        if (s.preparing || s.restoring || session(p) != s) return;
+        s.preparing = true;
+        try { equip(p, s, spectator); }
+        finally {
+            s.preparing = false;
+            // A game mode or effect callback may have requested a leave during equipment changes.
+            if (s.restoring && session(p) == s) leave(p);
+        }
+    }
+    private void equip(Player p, Session s, boolean spectator) {
         p.getInventory().clear(); p.getActivePotionEffects().forEach(e -> p.removePotionEffect(e.getType()));
         p.setGameMode(spectator ? GameMode.SPECTATOR : GameMode.ADVENTURE);
         p.setAllowFlight(spectator || s.arena.flight); p.setFlying(spectator); p.setFireTicks(0); p.setFallDistance(0);
@@ -103,10 +111,23 @@ final class GameEngine {
         }
     }
     void startPlayer(Player p, Session s) {
-        if (s.spectator) return;
-        if (!teleport(p, spawn(s))) { plugin.error(p, "Start teleport failed."); leave(p); return; }
-        prepare(p, s, false);
-        p.showTitle(Title.title(Component.text(s.arena.name, NamedTextColor.AQUA), Component.text("Good luck!", NamedTextColor.GRAY)));
+        if (!s.spectator && !s.restoring && session(p) == s) enter(p, s, spawn(s));
+    }
+    private boolean enter(Player p, Session s, Location destination) {
+        try {
+            boolean arrived = teleport(p, destination);
+            // Other plugins can synchronously end the session during a teleport.
+            if (session(p) != s || s.restoring) return false;
+            if (arrived) {
+                prepare(p, s, s.spectator);
+                if (session(p) != s || s.restoring) return false;
+                if (active(s)) p.showTitle(Title.title(Component.text(s.arena.name, NamedTextColor.AQUA), Component.text("Good luck!", NamedTextColor.GRAY)));
+                return true;
+            }
+            plugin.error(p, "Entry teleport failed. Restoring your state.");
+        } catch (RuntimeException e) { plugin.failure(p, "Could not prepare you for the game", e); }
+        if (session(p) == s && !s.restoring) leave(p);
+        return false;
     }
     void leave(Player p) {
         Session s = session(p); if (s == null) { recover(p); return; }
@@ -119,6 +140,7 @@ final class GameEngine {
             Match m = matches.get(s.arena.id);
             if (m != null) { m.players.remove(s.player); if (m.players.isEmpty()) cleanup(m); }
         }
+        if (s.preparing) return; // Finish equipping before writing the original inventory back.
         if (p.isDead()) return; // PlayerRespawnEvent retries on the next tick.
         if (restore(p, s.snapshot, s.returnLocation)) {
             sessions.remove(s.player);
