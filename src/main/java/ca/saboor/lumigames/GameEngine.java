@@ -59,8 +59,9 @@ final class GameEngine {
         p.closeInventory();
         Session s = new Session(p.getUniqueId(), a, PlayerSnapshot.capture(p)); s.spectator = spectate;
         if (a.mode == Arena.Mode.SOLO) { s.checkpoint = store.checkpoint(s.player, a.id);
-            if (s.checkpoint != null && a.checkpoints.containsKey(s.checkpoint)) {
-                s.previousElapsed = store.elapsed(s.player, a.id);
+            long elapsed = store.elapsed(s.player, a.id);
+            if (s.checkpoint != null && a.checkpoints.containsKey(s.checkpoint) && !a.expired(elapsed)) {
+                s.previousElapsed = elapsed;
                 s.checkpointSpawn = a.checkpointSpawn(s.checkpoint, store.checkpointSpawn(s.player, a.id));
             }
             else s.checkpoint = null; }
@@ -132,8 +133,14 @@ final class GameEngine {
     void leave(Player p) {
         Session s = session(p); if (s == null) { recover(p); return; }
         if (!s.restoring) {
-            if (s.arena.mode == Arena.Mode.SOLO && s.checkpoint != null) {
-                try { store.checkpoint(s.player, s.arena.id, s.checkpoint, s.checkpointSpawn, s.elapsed()); }
+            // A fresh attempt may have ignored an expired save and left before reaching a new checkpoint.
+            if (s.arena.mode == Arena.Mode.SOLO
+                && (s.checkpoint != null || s.arena.expired(store.elapsed(s.player, s.arena.id)))) {
+                long elapsed = s.pendingWin ? s.finishTime : s.elapsed();
+                try {
+                    if (s.checkpoint == null || s.arena.expired(elapsed)) store.checkpoint(s.player, s.arena.id, null, 0);
+                    else store.checkpoint(s.player, s.arena.id, s.checkpoint, s.checkpointSpawn, elapsed);
+                }
                 catch (IOException e) { plugin.failure(p, "Could not update checkpoint time", e); }
             }
             s.restoring = true; s.carryingFlag = false;
@@ -228,7 +235,7 @@ final class GameEngine {
             Player p = Bukkit.getPlayer(s.player); if (p == null) continue;
             if (s.restoring) { leave(p); continue; }
             if (s.arena.solo() && active(s)) {
-                if (s.arena.timed() && s.elapsed() / 1000 >= s.arena.duration) { plugin.message(p, "Time is up."); leave(p); }
+                if (s.arena.expired(s.elapsed())) { plugin.message(p, "Time is up."); leave(p); }
                 else p.sendActionBar(Component.text(s.arena.name + " · " + s.elapsed() / 1000 + "s" + (s.checkpoint == null ? "" : " · Checkpoint " + s.checkpoint), NamedTextColor.AQUA));
             }
         }
@@ -290,7 +297,9 @@ final class GameEngine {
     }
     void win(Session s) {
         Player p = Bukkit.getPlayer(s.player); if (p == null) return;
-        s.pendingWin = true; s.finishTime = s.elapsed();
+        long elapsed = s.elapsed();
+        if (s.arena.solo() && s.arena.expired(elapsed)) plugin.message(p, "Time is up.");
+        else { s.pendingWin = true; s.finishTime = elapsed; }
         leave(p);
     }
     void completeWin(Player p, Session s) {

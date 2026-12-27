@@ -563,6 +563,47 @@ class GameEngineTest {
         engine.tick(); engine.tick(); assertEquals(Match.Phase.RUNNING, m.phase); assertEquals(0, m.remaining);
         engine.died(b, a); assertNull(engine.session(a)); assertEquals(1, store.stat(a.getUniqueId(), arena.id, "wins"));
     }
+    @Test void timedOutCourseClearsCheckpointAndNextAttemptStartsFresh() throws Exception {
+        Location[] plates = linkedPlates();
+        arena.duration = 60;
+        Player p = player(); engine.join(p, arena, false);
+        engine.checkpoint(p, "one", plates[1]);
+        engine.session(p).previousElapsed = 60000;
+        engine.tick();
+        assertNull(engine.session(p));
+        Store loaded = new Store(plugin); loaded.load();
+        assertNull(loaded.checkpoint(p.getUniqueId(), arena.id));
+        assertNull(loaded.checkpointSpawn(p.getUniqueId(), arena.id));
+        assertEquals(0, loaded.elapsed(p.getUniqueId(), arena.id));
+        engine.join(p, arena, false);
+        assertEquals(arena.start, engine.spawn(engine.session(p)));
+        engine.tick();
+        assertNotNull(engine.session(p));
+    }
+    @Test void expiredProgressFromOlderVersionsCannotTrapPlayersOnRejoin() throws Exception {
+        Location[] plates = linkedPlates(); Player p = player();
+        store.checkpoint(p.getUniqueId(), arena.id, "one", plates[1], arena.duration * 1000L);
+        engine.join(p, arena, false);
+        assertNull(engine.session(p).checkpoint);
+        assertEquals(0, engine.session(p).previousElapsed);
+        assertEquals(arena.start, engine.spawn(engine.session(p)));
+        engine.leave(p);
+        arena.duration = 0;
+        engine.join(p, arena, false);
+        assertNull(engine.session(p).checkpoint);
+        Store reloaded = new Store(plugin); reloaded.load();
+        assertNull(reloaded.checkpoint(p.getUniqueId(), arena.id));
+        assertNull(reloaded.checkpointSpawn(p.getUniqueId(), arena.id));
+        assertEquals(0, reloaded.elapsed(p.getUniqueId(), arena.id));
+    }
+    @Test void finishAfterDeadlineCannotWinBetweenTimerTicks() {
+        Player p = player(); engine.join(p, arena, false);
+        engine.session(p).previousElapsed = arena.duration * 1000L;
+        engine.finish(p);
+        assertNull(engine.session(p));
+        assertEquals(0, store.stat(p.getUniqueId(), arena.id, "wins"));
+        verify(plugin).message(p, "Time is up.");
+    }
     @Test void positiveTimeLimitsStillExpire() {
         arena.duration = 1; Player p = player(); engine.join(p, arena, false); engine.session(p).previousElapsed = 2000;
         engine.tick(); assertNull(engine.session(p)); assertEquals(0, store.stat(p.getUniqueId(), arena.id, "wins"));

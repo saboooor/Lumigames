@@ -31,6 +31,7 @@ final class Arena {
     }
     static boolean validId(String value) { return value != null && value.matches("[a-z0-9_-]{1,32}"); }
     boolean timed() { return duration > 0; }
+    boolean expired(long elapsedMillis) { return timed() && elapsedMillis >= duration * 1000L; }
     String timeLimitLabel() { return timed() ? duration + "s time limit" : "No time limit"; }
     boolean solo() { return mode == Mode.SOLO || mode == Mode.TREASURE; }
     boolean inside(Location l) {
