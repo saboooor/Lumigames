@@ -17,6 +17,7 @@ final class GameEngine {
     final Lumigames plugin;
     final Store store;
     final Map<UUID, Session> sessions = new HashMap<>();
+    private final Set<UUID> noRecoveryFile = new HashSet<>();
     final Map<String, Match> matches = new HashMap<>();
     final Map<String, BlockJournal> journals = new HashMap<>();
     final Set<UUID> internalTeleport = new HashSet<>();
@@ -44,11 +45,13 @@ final class GameEngine {
         var yaml = new YamlConfiguration();
         yaml.set("arena", s.arena.id); yaml.set("return", s.returnLocation); s.snapshot.save(yaml.createSection("snapshot"));
         DataFiles.save(yaml, recovery(s.player));
+        noRecoveryFile.remove(s.player);
     }
     void join(Player p, Arena a, boolean spectate) {
         if (!p.hasPermission("lumigames.play")) { plugin.error(p, "You cannot join minigames."); return; }
         if (a.requirePermission && !p.hasPermission("lumigames.arena." + a.id)) { plugin.error(p, "You cannot enter this arena."); return; }
         if (spectate && !p.hasPermission("lumigames.spectate")) { plugin.error(p, "You cannot spectate."); return; }
+        noRecoveryFile.remove(p.getUniqueId());
         if (session(p) != null || recovery(p.getUniqueId()).exists()) { plugin.error(p, "Leave your current game or finish recovery first."); return; }
         if (p.isDead() || p.isInsideVehicle() || !p.getPassengers().isEmpty()) { plugin.error(p, "Respawn and leave your vehicle before joining."); return; }
         if (!a.enabled || !a.problems().isEmpty()) { plugin.error(p, "This arena is unavailable or needs setup."); return; }
@@ -179,6 +182,7 @@ final class GameEngine {
         }
     }
     void recover(Player p) {
+        noRecoveryFile.remove(p.getUniqueId());
         if (session(p) != null) { if (session(p).restoring) leave(p); return; }
         UUID id = p.getUniqueId();
         loginRetries.remove(id);
@@ -193,11 +197,21 @@ final class GameEngine {
             restoreLogin(p);
         } catch (Exception e) { plugin.failure(p, "Could not read your recovery file. Ask an administrator; it has been preserved", e); }
     }
-    boolean pending(Player p) { return session(p) != null || recovery(p.getUniqueId()).exists(); }
+    boolean pending(Player p) {
+        UUID id = p.getUniqueId();
+        if (sessions.containsKey(id)) return true;
+        // Movement, damage and item events only need one negative lookup per connection.
+        // Entry and explicit recovery always consult the file, even after a cached miss.
+        if (noRecoveryFile.contains(id)) return false;
+        if (recovery(id).exists()) return true;
+        if (p.isOnline()) noRecoveryFile.add(id);
+        return false;
+    }
     void disconnect(Player p) {
         leave(p);
         loginRetries.remove(p.getUniqueId());
         sessions.remove(p.getUniqueId()); // The on-disk journal survives failed restores.
+        noRecoveryFile.remove(p.getUniqueId());
     }
     void cleanup(Match m) {
         matches.remove(m.arena.id);

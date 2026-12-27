@@ -251,6 +251,44 @@ class GameEngineTest {
         assertNull(engine.session(p)); verify(p.getInventory(), never()).clear();
         verify(p, never()).teleport(any(Location.class), any(TeleportCause.class));
     }
+    @Test void ordinaryEventChecksProbeForRecoveryOnlyOncePerConnection() {
+        Player p = player(); UUID id = p.getUniqueId();
+        GameEngine tracked = spy(engine);
+        java.io.File journal = mock(java.io.File.class);
+        doReturn(journal).when(tracked).recovery(id);
+        for (int i = 0; i < 1000; i++) assertFalse(tracked.pending(p));
+        verify(journal).exists();
+        tracked.disconnect(p);
+        when(journal.exists()).thenReturn(true);
+        assertTrue(tracked.pending(p));
+    }
+    @Test void cachedAbsenceNeverMasksAFailedReturn() {
+        Player p = player();
+        assertFalse(engine.pending(p));
+        engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.disconnect(p);
+        assertTrue(engine.pending(p));
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        engine.recover(p);
+        assertFalse(engine.pending(p));
+    }
+    @Test void explicitRecoveryAndJoinRecheckNewFilesBeforeTrustingACachedMiss() throws Exception {
+        Player p = player();
+        assertFalse(engine.pending(p));
+        Path recovery = engine.recovery(p.getUniqueId()).toPath();
+        Files.createDirectories(recovery.getParent());
+        Files.writeString(recovery, "invalid: true");
+        engine.join(p, arena, false);
+        assertNull(engine.session(p));
+        assertTrue(engine.pending(p));
+        Files.delete(recovery);
+        assertFalse(engine.pending(p));
+        Files.writeString(recovery, "invalid: true");
+        engine.recover(p);
+        assertTrue(engine.pending(p));
+        verify(p.getInventory(), never()).clear();
+    }
     @Test void duplicateJoinCannotOverwriteOriginalSnapshot() throws Exception {
         Player p = player(); engine.join(p, arena, false);
         String recovery = Files.readString(engine.recovery(p.getUniqueId()).toPath());
