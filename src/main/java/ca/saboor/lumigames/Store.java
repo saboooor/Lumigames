@@ -2,6 +2,8 @@ package ca.saboor.lumigames;
 
 import java.io.*;
 import java.util.*;
+import java.util.function.Consumer;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 final class Store {
@@ -28,22 +30,38 @@ final class Store {
     org.bukkit.Location checkpointSpawn(UUID player, String arena) { return progress.getLocation(path(player, arena) + "checkpoint-spawn"); }
     void checkpoint(UUID player, String arena, String checkpoint, long elapsed) throws IOException { checkpoint(player, arena, checkpoint, null, elapsed); }
     void checkpoint(UUID player, String arena, String checkpoint, org.bukkit.Location spawn, long elapsed) throws IOException {
-        String path = path(player, arena);
-        Object previousSpawn = progress.get(path + "checkpoint-spawn");
-        Object previous = progress.get(path + "checkpoint"), previousTime = progress.get(path + "elapsed");
-        progress.set(path + "checkpoint-spawn", checkpoint == null ? null : spawn);
-        progress.set(path + "checkpoint", checkpoint); progress.set(path + "elapsed", elapsed);
-        try { save(); } catch (IOException e) { progress.set(path + "checkpoint-spawn", previousSpawn); progress.set(path + "checkpoint", previous); progress.set(path + "elapsed", previousTime); throw e; }
+        updateProgress(player, arena, data -> {
+            data.set("checkpoint-spawn", checkpoint == null ? null : spawn);
+            data.set("checkpoint", checkpoint);
+            data.set("elapsed", elapsed);
+        });
+    }
+    private void updateProgress(UUID player, String arena, Consumer<ConfigurationSection> edit) throws IOException {
+        String key = player + "." + arena;
+        ConfigurationSection data = progress.getConfigurationSection(key);
+        Map<String, Object> previous = data == null ? null : data.getValues(false);
+        try {
+            edit.accept(data == null ? progress.createSection(key) : data);
+            save();
+        } catch (IOException | RuntimeException e) {
+            // A later autosave must never commit a result that failed to save.
+            if (previous == null) progress.set(key, null);
+            else progress.createSection(key, previous);
+            throw e;
+        }
     }
     long elapsed(UUID player, String arena) { return progress.getLong(path(player, arena) + "elapsed"); }
     long stat(UUID player, String arena, String stat) { return progress.getLong(path(player, arena) + stat); }
     void increment(UUID player, String arena, String stat) { String p = path(player, arena) + stat; progress.set(p, progress.getLong(p) + 1); }
     void win(UUID player, String arena, long millis) throws IOException {
-        String p = path(player, arena); increment(player, arena, "wins");
-        long best = progress.getLong(p + "best-ms");
-        if (best == 0 || millis < best) progress.set(p + "best-ms", Math.max(1, millis));
-        progress.set(p + "checkpoint-spawn", null);
-        progress.set(p + "checkpoint", null); progress.set(p + "elapsed", null); save();
+        updateProgress(player, arena, data -> {
+            data.set("wins", data.getLong("wins") + 1);
+            long best = data.getLong("best-ms");
+            if (best == 0 || millis < best) data.set("best-ms", Math.max(1, millis));
+            data.set("checkpoint-spawn", null);
+            data.set("checkpoint", null);
+            data.set("elapsed", null);
+        });
     }
     List<String> leaderboard(String arena) {
         return progress.getKeys(false).stream().filter(id -> progress.getLong(id + "." + arena + ".wins") > 0)

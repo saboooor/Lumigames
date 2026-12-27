@@ -120,6 +120,43 @@ class GameEngineTest {
         assertNull(engine.session(p)); assertEquals(1, store.stat(p.getUniqueId(), arena.id, "wins")); assertNull(store.checkpoint(p.getUniqueId(), arena.id));
         engine.finish(p); assertEquals(1, store.stat(p.getUniqueId(), arena.id, "wins"));
     }
+    @Test void failedResultSaveKeepsPriorBestAndLinkedProgressThroughNextSave() throws Exception {
+        UUID id = UUID.randomUUID();
+        Location spawn = new Location(world, 2.5, 64, 4.5);
+        store.win(id, arena.id, 8000);
+        store.checkpoint(id, arena.id, "one", spawn, 1234);
+        store.increment(id, arena.id, "plays");
+        Path file = dir.resolve("progress.yml");
+        Files.delete(file);
+        Files.createDirectory(file);
+        assertThrows(java.io.IOException.class, () -> store.win(id, arena.id, 5000));
+        assertEquals(1, store.stat(id, arena.id, "wins"));
+        assertEquals("one", store.checkpoint(id, arena.id));
+
+        Files.delete(file);
+        store.save();
+        Store loaded = new Store(plugin); loaded.load();
+        assertEquals(8000, loaded.stat(id, arena.id, "best-ms"));
+        assertEquals(1, loaded.stat(id, arena.id, "wins"));
+        assertEquals(1, loaded.stat(id, arena.id, "plays"));
+        assertEquals("one", loaded.checkpoint(id, arena.id));
+        assertEquals(spawn, loaded.checkpointSpawn(id, arena.id));
+        assertEquals(1234, loaded.elapsed(id, arena.id));
+    }
+    @Test void failedFirstWinCannotBeAwardedByALaterSave() throws Exception {
+        Player p = player();
+        arena.rewards.add("give {player} diamond");
+        engine.join(p, arena, false);
+        Path file = Files.createDirectory(dir.resolve("progress.yml"));
+        engine.finish(p);
+        verify(plugin).failure(eq(p), contains("rewards were withheld"), any(java.io.IOException.class));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+        Files.delete(file);
+        store.save();
+        Store loaded = new Store(plugin); loaded.load();
+        assertEquals(0, loaded.stat(p.getUniqueId(), arena.id, "wins"));
+        assertEquals(0, loaded.stat(p.getUniqueId(), arena.id, "best-ms"));
+    }
     @Test void winningWithBlockedReturnCompletesAfterRetry() {
         Player p = player(); engine.join(p, arena, false);
         when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
