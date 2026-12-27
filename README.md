@@ -115,6 +115,8 @@ By default, players return to their exact pre-game location, including world and
 
 ## Set a player's checkpoint manually
 
+Open `/lg admin edit parkour` and choose **Browse checkpoints** to see stages in course order. Select a stage to see its default spawn and linked plate numbers with world and block coordinates. These are the numbers used by `set-checkpoint`. The browser also identifies stages that use automatic plate detection or signs only.
+
 Administrators and the server console can override checkpoint order for a player:
 
 ```text
