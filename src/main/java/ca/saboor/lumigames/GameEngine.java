@@ -245,12 +245,22 @@ final class GameEngine {
         m.phase = Match.Phase.RUNNING; m.remaining = m.arena.duration;
         List<Session> active = players(m);
         if (m.arena.mode == Arena.Mode.INFECTION) { active.forEach(s -> s.team = "blue"); if (!active.isEmpty()) active.getFirst().team = "red"; }
-        if (m.arena.mode == Arena.Mode.JUGGERNAUT && !active.isEmpty()) m.juggernaut = active.getFirst().player;
         for (Session s : active) { s.started = System.currentTimeMillis(); Player p = Bukkit.getPlayer(s.player); if (p != null) startPlayer(p, s); }
-        if (m.juggernaut != null) {
-            Player boss = Bukkit.getPlayer(m.juggernaut);
-            if (boss != null) { boss.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE, effectDuration(m), 1)); plugin.message(boss, "You are the Juggernaut. Defeat other players to score."); }
+        // Start teleports can fail. Never grant a role or a forfeit win to a player who didn't start.
+        if (m.arena.mode == Arena.Mode.JUGGERNAUT) ensureJuggernaut(m, players(m));
+        if (m.arena.mode == Arena.Mode.INFECTION && (active.isEmpty() || active.getFirst().restoring || players(m).size() < 2)) end(m, Set.of());
+    }
+    private void ensureJuggernaut(Match m, List<Session> active) {
+        if (active.size() < 2 || active.stream().anyMatch(s -> s.player.equals(m.juggernaut))) return;
+        for (Session s : active) {
+            Player p = Bukkit.getPlayer(s.player);
+            if (p != null) { assignJuggernaut(m, p); return; }
         }
+    }
+    private void assignJuggernaut(Match m, Player p) {
+        m.juggernaut = p.getUniqueId();
+        p.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE, effectDuration(m), 1));
+        plugin.message(p, "You are the Juggernaut. Defeat other players to score.");
     }
     void action(Match m, String message) {
         for (UUID id : m.players) { Player p = Bukkit.getPlayer(id); if (p != null) p.sendActionBar(Component.text(message, NamedTextColor.AQUA)); }
@@ -346,6 +356,7 @@ final class GameEngine {
         if (active.isEmpty()) { end(m, Set.of()); return; }
         if (m.arena.mode == Arena.Mode.INFECTION) {
             if (active.stream().noneMatch(s -> s.team.equals("blue"))) end(m, teamWinners(m, "red"));
+            else if (active.stream().noneMatch(s -> s.team.equals("red"))) end(m, teamWinners(m, "blue"));
             return;
         }
         if (m.arena.mode == Arena.Mode.LIVES || m.arena.mode == Arena.Mode.SPLEEF) {
@@ -353,6 +364,7 @@ final class GameEngine {
             if (m.arena.teams && teams.size() == 1) end(m, teamWinners(m, active.getFirst().team));
             else if (!m.arena.teams && active.size() == 1) end(m, Set.of(active.getFirst().player));
         } else if (active.size() < 2 && m.arena.minPlayers >= 2) end(m, Set.of());
+        else if (m.arena.mode == Arena.Mode.JUGGERNAUT) ensureJuggernaut(m, active);
     }
     void score(Session s, int amount) {
         if (!active(s)) return;
@@ -373,11 +385,7 @@ final class GameEngine {
                 case JUGGERNAUT -> {
                     Match m = match(victim.arena);
                     if (attacker.player.equals(m.juggernaut)) score(attacker, 1);
-                    else if (victim.player.equals(m.juggernaut)) {
-                        m.juggernaut = attacker.player;
-                        killer.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE, effectDuration(m), 1));
-                        plugin.message(killer, "You are now the Juggernaut!");
-                    }
+                    else if (victim.player.equals(m.juggernaut)) assignJuggernaut(m, killer);
                 }
                 default -> {}
             }
