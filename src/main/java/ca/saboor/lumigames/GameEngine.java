@@ -329,6 +329,12 @@ final class GameEngine {
     }
     void start(Match m) {
         m.phase = Match.Phase.RUNNING; m.remaining = m.arena.duration;
+        spawnPlayers(m);
+        // A failed start teleport is not an elimination. Only an actual contest can award a win.
+        if ((m.arena.mode == Arena.Mode.LIVES || m.arena.mode == Arena.Mode.SPLEEF)
+            && matches.get(m.arena.id) == m && players(m).size() < 2) end(m, Set.of());
+    }
+    private void spawnPlayers(Match m) {
         List<Session> active = players(m);
         boolean balancedTeams = m.arena.teams && m.arena.mode != Arena.Mode.INFECTION;
         if (balancedTeams) balanceTeams(active);

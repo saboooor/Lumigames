@@ -684,6 +684,31 @@ class GameEngineTest {
         arena.maxPlayers = 1; Player a = player(), b = player(); engine.join(a, arena, false); engine.join(b, arena, false);
         assertNull(engine.session(b)); assertFalse(engine.recovery(b.getUniqueId()).exists());
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = Arena.Mode.class, names = {"LIVES", "SPLEEF"})
+    void failedOpponentSpawnCannotPayAnEliminationWin(Arena.Mode mode) {
+        arena.mode = mode; arena.minPlayers = 2; arena.lobby = new Location(world, 3, 65, 3);
+        arena.rewards.add("give {player} diamond");
+        Player first = player(), blocked = player(), spectator = player();
+        engine.join(first, arena, false); engine.join(blocked, arena, false); engine.join(spectator, arena, true);
+        when(blocked.teleport(arena.start, TeleportCause.PLUGIN)).thenReturn(false);
+        engine.start(engine.match(arena)); engine.tick();
+        assertEquals(0, store.stat(first.getUniqueId(), arena.id, "wins"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+        assertTrue(engine.matches.isEmpty());
+        for (Player p : List.of(first, blocked, spectator)) assertFalse(engine.pending(p));
+    }
+    @Test void failedThirdSpawnStillAllowsTwoOpponentsToCompete() {
+        arena.mode = Arena.Mode.LIVES; arena.minPlayers = 2; arena.lobby = new Location(world, 3, 65, 3);
+        Player first = player(), second = player(), blocked = player();
+        for (Player p : List.of(first, second, blocked)) engine.join(p, arena, false);
+        when(blocked.teleport(arena.start, TeleportCause.PLUGIN)).thenReturn(false);
+        engine.start(engine.match(arena)); engine.tick();
+        assertTrue(engine.active(engine.session(first))); assertTrue(engine.active(engine.session(second)));
+        assertFalse(engine.pending(blocked));
+        engine.died(second, first);
+        assertEquals(1, store.stat(first.getUniqueId(), arena.id, "wins"));
+    }
     @Test void disabledAndIncompleteArenasRejectPlayers() {
         Player p = player(); arena.enabled = false; engine.join(p, arena, false); assertNull(engine.session(p));
         arena.enabled = true; arena.start = null; engine.join(p, arena, false); assertNull(engine.session(p));
