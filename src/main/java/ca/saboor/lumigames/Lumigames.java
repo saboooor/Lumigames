@@ -48,15 +48,12 @@ public final class Lumigames extends JavaPlugin {
         }
         if (store != null) try { store.save(); } catch (Exception e) { getLogger().log(Level.SEVERE, "Could not save progress", e); }
     }
-    void saveProgressAsync(String content) {
+    void saveProgressAsync(Runnable save) {
         if (saveExecutor == null || saveExecutor.isShutdown()) {
             getLogger().warning("Progress save skipped because the save queue is stopped.");
             return;
         }
-        saveExecutor.execute(() -> {
-            try { DataFiles.saveContent(content, store.file("progress.yml")); }
-            catch (IOException e) { getLogger().log(Level.SEVERE, "Progress save failed", e); }
-        });
+        saveExecutor.execute(save);
     }
     void sync(Runnable action) { if (isEnabled()) getServer().getScheduler().runTask(this, () -> { if (isEnabled()) action.run(); }); }
     void message(Player p, String message) { p.sendMessage(Component.text(getConfig().getString("prefix", "Lumigames » "), NamedTextColor.AQUA).append(Component.text(message, NamedTextColor.GRAY))); }

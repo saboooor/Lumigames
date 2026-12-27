@@ -8,6 +8,7 @@ final class Store {
     private final Lumigames plugin;
     final Map<String, Arena> arenas = new LinkedHashMap<>();
     private YamlConfiguration progress;
+    private long revision, savedRevision;
     Store(Lumigames plugin) { this.plugin = plugin; }
     void load() throws IOException {
         var yaml = DataFiles.read(file("arenas.yml"));
@@ -52,6 +53,20 @@ final class Store {
                 return Objects.toString(p.getName(), id.substring(0, 8)) + " · " + progress.getLong(id + "." + arena + ".wins") + " wins";
             }).toList();
     }
-    void save() throws IOException { DataFiles.save(progress, file("progress.yml")); }
-    void saveAsync() { plugin.saveProgressAsync(progress.saveToString()); }
+    // Capture YAML and assign revisions on the server thread. Only the file write runs off-thread.
+    void save() throws IOException { writeProgress(++revision, progress.saveToString()); }
+    void saveAsync() {
+        long version = ++revision;
+        String content = progress.saveToString();
+        plugin.saveProgressAsync(() -> {
+            try { writeProgress(version, content); }
+            catch (IOException e) { plugin.getLogger().log(java.util.logging.Level.SEVERE, "Progress save failed", e); }
+        });
+    }
+    private synchronized void writeProgress(long version, String content) throws IOException {
+        // An immediate checkpoint, win or shutdown save can overtake a queued autosave.
+        if (version <= savedRevision) return;
+        DataFiles.saveContent(content, file("progress.yml"));
+        savedRevision = version;
+    }
 }
