@@ -71,12 +71,26 @@ final class Store {
         });
     }
     List<String> leaderboard(String arena) {
-        return progress.getKeys(false).stream().filter(id -> progress.getLong(id + "." + arena + ".wins") > 0)
-            .sorted(Comparator.comparingLong((String id) -> progress.getLong(id + "." + arena + ".wins")).reversed())
-            .limit(10).map(id -> {
-                var p = org.bukkit.Bukkit.getOfflinePlayer(UUID.fromString(id));
-                return Objects.toString(p.getName(), id.substring(0, 8)) + " · " + progress.getLong(id + "." + arena + ".wins") + " wins";
-            }).toList();
+        record Entry(UUID player, long wins) {}
+        List<Entry> top = new ArrayList<>(10);
+        String suffix = "." + arena + ".wins";
+        for (String id : progress.getKeys(false)) {
+            long wins = progress.getLong(id + suffix);
+            if (wins <= 0 || top.size() == 10 && wins <= top.getLast().wins()) continue;
+            UUID player;
+            try { player = UUID.fromString(id); }
+            catch (IllegalArgumentException ignored) { continue; }
+            if (!player.toString().equalsIgnoreCase(id)) continue;
+            if (top.size() == 10) top.removeLast();
+            // Insert after equal scores to preserve the original stable ordering.
+            int rank = top.size();
+            while (rank > 0 && top.get(rank - 1).wins() < wins) rank--;
+            top.add(rank, new Entry(player, wins));
+        }
+        return top.stream().map(entry -> {
+            var p = org.bukkit.Bukkit.getOfflinePlayer(entry.player());
+            return Objects.toString(p.getName(), entry.player().toString().substring(0, 8)) + " · " + entry.wins() + " wins";
+        }).toList();
     }
     // Capture YAML and assign revisions on the server thread. Only the file write runs off-thread.
     void save() throws IOException { writeProgress(++revision, progress.saveToString()); }
