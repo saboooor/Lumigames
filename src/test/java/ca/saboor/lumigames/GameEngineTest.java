@@ -995,6 +995,33 @@ class GameEngineTest {
         var event = mock(org.bukkit.event.entity.EntityDamageByEntityEvent.class); when(event.getEntity()).thenReturn(outsider); when(event.getDamager()).thenReturn(p);
         new GameListener(plugin).damage(event); verify(event).setCancelled(true);
     }
+    boolean canPickUpArrow(Player p, org.bukkit.entity.AbstractArrow arrow) {
+        var event = new org.bukkit.event.player.PlayerPickupArrowEvent(p, mock(org.bukkit.entity.Item.class), arrow);
+        new GameListener(plugin).pickupArrow(event);
+        return !event.isCancelled();
+    }
+    @Test void arrowsFromOrdinaryKitsCannotEscapeAfterTheShooterLeaves() {
+        Player shooter = player(), outsider = player(); engine.join(shooter, arena, false);
+        var arrow = mock(org.bukkit.entity.Arrow.class); when(arrow.getShooter()).thenReturn(shooter);
+        when(arrow.getPersistentDataContainer()).thenReturn(new org.mockbukkit.mockbukkit.persistence.PersistentDataContainerMock());
+        var launch = mock(org.bukkit.event.entity.ProjectileLaunchEvent.class); when(launch.getEntity()).thenReturn(arrow);
+        new GameListener(plugin).projectile(launch);
+        assertFalse(canPickUpArrow(outsider, arrow));
+        engine.leave(shooter);
+        assertFalse(canPickUpArrow(shooter, arrow)); assertFalse(canPickUpArrow(outsider, arrow));
+    }
+    @Test void outsideArrowsAreCollectibleOnlyOutsidePlayAndRecovery() {
+        Player p = player();
+        var arrow = mock(org.bukkit.entity.Arrow.class);
+        when(arrow.getPersistentDataContainer()).thenReturn(new org.mockbukkit.mockbukkit.persistence.PersistentDataContainerMock());
+        assertTrue(canPickUpArrow(p, arrow));
+        engine.join(p, arena, false);
+        assertFalse(canPickUpArrow(p, arrow));
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+        engine.disconnect(p); assertNull(engine.session(p));
+        assertFalse(canPickUpArrow(p, arrow));
+        engine.recover(p); assertTrue(canPickUpArrow(p, arrow));
+    }
     @Test void spectatorsAreProtectedFromDamage() {
         arena.mode = Arena.Mode.KILLS; arena.minPlayers = 2; arena.lobby = arena.start;
         Player p = player(); engine.join(p, arena, true);

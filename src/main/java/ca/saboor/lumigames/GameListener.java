@@ -243,6 +243,10 @@ final class GameListener implements Listener {
     }
     @EventHandler(ignoreCancelled = true) public void drop(PlayerDropItemEvent e) { if (engine.pending(e.getPlayer())) e.setCancelled(true); }
     @EventHandler(ignoreCancelled = true) public void pickup(EntityPickupItemEvent e) { if (e.getEntity() instanceof Player p && engine.pending(p)) e.setCancelled(true); }
+    @EventHandler(ignoreCancelled = true) public void pickupArrow(PlayerPickupArrowEvent e) {
+        // A fired arrow can outlive the session that supplied it.
+        if (e.getArrow().getPersistentDataContainer().has(PROJECTILE_ARENA) || engine.pending(e.getPlayer())) e.setCancelled(true);
+    }
     @EventHandler(ignoreCancelled = true) public void hunger(FoodLevelChangeEvent e) { if (e.getEntity() instanceof Player p && engine.pending(p)) e.setCancelled(true); }
     @EventHandler(ignoreCancelled = true) public void inventory(InventoryOpenEvent e) { if (e.getPlayer() instanceof Player p && engine.pending(p) && e.getInventory().getType() != InventoryType.CRAFTING) e.setCancelled(true); }
     @EventHandler(ignoreCancelled = true) public void click(InventoryClickEvent e) { if (e.getWhoClicked() instanceof Player p && engine.pending(p) && (e.getSlotType() == InventoryType.SlotType.CRAFTING || e.getSlotType() == InventoryType.SlotType.RESULT)) e.setCancelled(true); }
