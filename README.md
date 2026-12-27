@@ -111,7 +111,7 @@ Place a **heavy weighted pressure plate** at the finish. Any such plate inside t
 
 Use `/lg restart` (or the confirmed Restart course dialog) to clear saved progress and reset the timer. Use `/lg revert` to return to your last checkpoint. Use `/lg leave` to save course progress, leave and return. Winning or running out of time clears that course's saved checkpoint. If a saved run has already reached the current time limit, the next attempt starts fresh. Deleted checkpoints are ignored safely on later joins.
 
-By default, players return to their exact pre-game location, including world and facing. `/lg admin set parkour exit` sets an explicit return location instead; it must be outside the arena. To return to the original location again, remove the arena's `exit` entry while the server is stopped.
+By default, players return to their exact pre-game location, including world and facing. `/lg admin set parkour exit` sets a fixed return location outside the arena. To restore the default, stop the match and run `/lg admin clear-exit parkour` or choose **Set positions → Clear exit** in the arena editor.
 
 ## Set a player's checkpoint manually
 
@@ -195,6 +195,7 @@ Admin commands start with `/lg admin`:
 | `create <id> <mode>` | Create a disabled arena |
 | `edit <id>` | Open the arena editor |
 | `set <id> <position>` | Set `start`, `lobby`, `exit`, `spectator`, `corner1`, `corner2`, `red-spawn`, `blue-spawn`, `red-flag`, `blue-flag`, or `treasure` |
+| `clear-exit <id>` | Return future players to their individual pre-game locations |
 | `checkpoint <id> <name>` | Save a checkpoint at your feet |
 | `link-checkpoint <id> <name>` | Link the targeted pressure plate; repeat the same name for alternate spawns at one stage |
 | `unlink-checkpoint <id> <name>` | Unlink the targeted plate while keeping its checkpoint |

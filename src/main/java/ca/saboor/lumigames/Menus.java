@@ -155,8 +155,20 @@ final class Menus {
     }
     void editAction(Player p, String id, String args) { command(p, "admin " + args); if (plugin.store.arenas.containsKey(id)) edit(p, fresh(id)); }
     void positions(Player p, Arena a) {
+        plugin.commands.adminPermission(p);
         List<Button> buttons = new ArrayList<>();
         for (String position : GameCommands.POSITIONS) buttons.add(button("compass", position, position.equals("treasure") ? "Add the block you are looking at" : "Save where you are standing", () -> editAction(p, a.id, "set " + a.id + " " + position)));
+        if (a.exit != null) {
+            var exit = a.exit.clone();
+            buttons.add(button("oak_door", "Clear exit", "Return players to their pre-game locations",
+                () -> confirm(p, "Clear the exit?", "Future players will return to their own pre-game locations.", () -> {
+                    if (plugin.store.arenas.get(a.id) != a || !exit.equals(a.exit)) {
+                        plugin.error(p, "The arena or its exit changed. Reopen the editor to review it.");
+                        return;
+                    }
+                    editAction(p, a.id, "clear-exit " + a.id);
+                }, () -> positions(p, fresh(a.id)))));
+        }
         buttons.add(button("arrow", "Back", "Arena settings", () -> edit(p, fresh(a.id))));
         show(p, "Positions · " + a.name, "Stand at the desired location, then select its purpose. Set a cuboid large enough to contain the whole playable area.", buttons);
     }

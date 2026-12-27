@@ -978,6 +978,62 @@ class GameEngineTest {
         arena.duration = 1; Player p = player(); engine.join(p, arena, false); engine.session(p).previousElapsed = 2000;
         engine.tick(); assertNull(engine.session(p)); assertEquals(0, store.stat(p.getUniqueId(), arena.id, "wins"));
     }
+    @Test void clearExitPersistsAndRestoresEachPlayersOriginalLocation() throws Exception {
+        GameCommands commands = new GameCommands(plugin); Player admin = player();
+        commands.admin(admin, new String[]{"set", arena.id, "exit"});
+        assertEquals(admin.getLocation(), arena.exit);
+        assertEquals(List.of("clear-exit"), commands.onTabComplete(admin, null, "lg", new String[]{"admin", "clear-e"}));
+        commands.admin(admin, new String[]{"clear-exit", arena.id});
+        Store loaded = new Store(plugin); loaded.load();
+        Arena saved = loaded.arenas.get(arena.id);
+        assertTrue(saved.enabled); assertNull(saved.exit);
+        Player p = player(); Location original = new Location(world, 65.5, 70, 38, 120, -15);
+        when(p.getLocation()).thenReturn(original);
+        engine.join(p, saved, false); engine.leave(p);
+        verify(p).teleport(original, TeleportCause.PLUGIN);
+    }
+    @Test void clearExitRequiresAnAdminAndAnInactiveArena() {
+        GameCommands commands = new GameCommands(plugin); Player p = player();
+        String[] clear = {"clear-exit", arena.id};
+        Location exit = new Location(world, 60, 70, 80); arena.exit = exit;
+        when(p.hasPermission("lumigames.admin")).thenReturn(false);
+        assertThrows(IllegalArgumentException.class, () -> commands.admin(p, clear));
+        when(p.hasPermission("lumigames.admin")).thenReturn(true);
+        engine.join(p, arena, false);
+        assertThrows(IllegalArgumentException.class, () -> commands.admin(p, clear));
+        assertEquals(exit, arena.exit); assertEquals(exit, engine.session(p).returnLocation);
+    }
+    @Test void clearExitRollsBackWhenSavingFails() throws Exception {
+        GameCommands commands = new GameCommands(plugin); Player admin = player();
+        Location exit = new Location(world, 60, 70, 80); arena.exit = exit;
+        Files.createDirectory(dir.resolve("arenas.yml"));
+        assertThrows(java.io.IOException.class, () -> commands.admin(admin, new String[]{"clear-exit", arena.id}));
+        assertEquals(exit, store.arenas.get(arena.id).exit);
+    }
+    @Test void exitControlOnlyAppearsForFixedExitsAndRequiresConfirmation() {
+        Player p = player(); plugin.commands = new GameCommands(plugin);
+        Menus menus = spy(new Menus(plugin)); Map<String, Runnable> actions = new HashMap<>();
+        doAnswer(call -> {
+            actions.clear();
+            for (Menus.Button button : call.<List<Menus.Button>>getArgument(3)) actions.put(button.label(), button.action());
+            return null;
+        }).when(menus).show(eq(p), anyString(), anyString(), anyList());
+        menus.positions(p, arena); assertFalse(actions.containsKey("Clear exit"));
+        arena.exit = p.getLocation(); menus.positions(p, arena);
+        actions.get("Clear exit").run(); actions.get("Cancel").run();
+        verify(p, never()).performCommand(anyString());
+        actions.get("Clear exit").run();
+        arena.exit = new Location(world, 55, 70, 80);
+        actions.get("Confirm").run();
+        verify(p, never()).performCommand(anyString());
+        menus.positions(p, arena); actions.get("Clear exit").run();
+        Arena replacement = new Arena(arena.id, arena.mode); replacement.exit = arena.exit.clone();
+        store.arenas.put(arena.id, replacement);
+        actions.get("Confirm").run();
+        verify(p, never()).performCommand(anyString());
+        menus.positions(p, replacement); actions.get("Clear exit").run(); actions.get("Confirm").run();
+        verify(p).performCommand("lumigames admin clear-exit parkour");
+    }
     @Test void durationZeroCanBeSavedAndPositiveLimitRestored() throws Exception {
         GameCommands commands = new GameCommands(plugin); commands.option(arena, "duration", "0");
         assertTrue(arena.problems().isEmpty()); assertEquals("No time limit", arena.timeLimitLabel()); store.saveArenas();
