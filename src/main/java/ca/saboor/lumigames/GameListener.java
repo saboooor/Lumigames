@@ -215,18 +215,23 @@ final class GameListener implements Listener {
     }
     String plain(Component c) { return PlainTextComponentSerializer.plainText().serialize(c); }
     void useSign(Player p, Sign sign) {
+        try { activateSign(p, sign); }
+        catch (IllegalArgumentException e) { plugin.error(p, e.getMessage()); }
+    }
+    private void activateSign(Player p, Sign sign) {
         String action = plain(sign.line(1)).toLowerCase(Locale.ROOT), id = plain(sign.line(2));
         Arena a = plugin.store.arenas.get(id); Session s = engine.session(p);
         if (action.equals("leave") || action.equals("quit")) { engine.leave(p); return; }
+        if (!p.hasPermission("lumigames.play")) { plugin.error(p, "You cannot play minigames."); return; }
         if (a == null) { plugin.error(p, "Unknown arena on this sign."); return; }
         if (action.equals("join")) { engine.join(p, a, false); return; }
         if (action.equals("spectate")) { engine.join(p, a, true); return; }
-        if (s == null || s.arena != a) return;
+        if (s == null || s.arena != a || s.restoring) return;
         switch (action) {
             case "checkpoint" -> engine.checkpoint(p, plain(sign.line(3)));
             case "finish" -> engine.finish(p);
             case "revert" -> engine.revert(p);
-            case "loadout" -> { if (!engine.running(s)) engine.prepare(p, s, s.spectator); }
+            case "loadout" -> plugin.commands.loadout(p, s.kit);
             case "team" -> plugin.commands.team(p, plain(sign.line(3)));
             case "score" -> { if (a.mode == Arena.Mode.CUSTOM && engine.active(s) && s.treasures.add(sign.getLocation().hashCode())) engine.score(s, 1); }
             default -> plugin.menus.detail(p, a);
