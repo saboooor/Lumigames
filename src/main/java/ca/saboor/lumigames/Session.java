@@ -5,6 +5,7 @@ import org.bukkit.Location;
 
 final class Session {
     final UUID player;
+    final String projectileSession = UUID.randomUUID().toString();
     final Arena arena;
     final PlayerSnapshot snapshot;
     long started = System.currentTimeMillis();
