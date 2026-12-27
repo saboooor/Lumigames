@@ -144,34 +144,44 @@ final class GameListener implements Listener {
         BlockState old = e.getBlockReplacedState();
         if (!plugin.recordReplacement(e.getBlock(), old, a)) e.setCancelled(true);
     }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    // Air clicks can deny block use while still allowing item use. Check the two results separately.
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void interact(PlayerInteractEvent e) {
-        if (e.getAction() == org.bukkit.event.block.Action.PHYSICAL && e.getClickedBlock() != null) {
-            Session session = engine.session(e.getPlayer()); Block plate = e.getClickedBlock();
-            if (engine.active(session) && Arena.pressurePlate(plate.getType())) {
-                Arena.CheckpointPlate link = session.arena.checkpointAt(plate.getLocation());
-                Material configured = Material.matchMaterial(plugin.getConfig().getString("checkpoint-material", "LIGHT_WEIGHTED_PRESSURE_PLATE"));
-                if (link != null && (session.arena.checkpointPlates.containsKey(link.id()) || plate.getType() == configured)) engine.checkpoint(e.getPlayer(), link.id(), link.spawn());
-            }
-        }
-        if (e.getHand() != EquipmentSlot.HAND) return;
         Player p = e.getPlayer(); Session s = engine.session(p); Block block = e.getClickedBlock();
-        if (e.getAction() == org.bukkit.event.block.Action.PHYSICAL && block != null && block.getType() == Material.FARMLAND && (engine.pending(p) || arena(block.getLocation()) != null)) { e.setCancelled(true); return; }
-        if (block != null && block.getState() instanceof Sign sign && e.getAction() == org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK) {
+        boolean useBlock = block != null && e.useInteractedBlock() != Event.Result.DENY;
+        if (e.getAction() == Action.PHYSICAL) {
+            if (!useBlock) return;
+            if (block.getType() == Material.FARMLAND && (engine.pending(p) || arena(block.getLocation()) != null)) e.setCancelled(true);
+            if (engine.active(s) && Arena.pressurePlate(block.getType())) {
+                Arena.CheckpointPlate link = s.arena.checkpointAt(block.getLocation());
+                Material configured = Material.matchMaterial(plugin.getConfig().getString("checkpoint-material", "LIGHT_WEIGHTED_PRESSURE_PLATE"));
+                if (link != null && (s.arena.checkpointPlates.containsKey(link.id()) || block.getType() == configured)) engine.checkpoint(p, link.id(), link.spawn());
+            }
+            return;
+        }
+        boolean rightClick = useBlock && e.getAction() == Action.RIGHT_CLICK_BLOCK;
+        if (rightClick && block.getState() instanceof Sign sign) {
             String marker = plain(sign.line(0));
             if (marker.equalsIgnoreCase("[Lumigames]") || marker.equalsIgnoreCase("[Minigame]")) {
-                e.setCancelled(true); useSign(p, sign); return;
+                e.setCancelled(true);
+                if (e.getHand() == EquipmentSlot.HAND) useSign(p, sign);
+                return;
             }
         }
         if (s != null || engine.pending(p)) {
-            if (block != null && engine.active(s) && s.arena.mode == Arena.Mode.TREASURE && e.getAction() == org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK) {
+            if (s == null || s.restoring) { e.setCancelled(true); return; }
+            if (rightClick && e.getHand() == EquipmentSlot.HAND && engine.active(s) && s.arena.mode == Arena.Mode.TREASURE) {
                 for (int i = 0; i < s.arena.treasures.size(); i++) if (sameBlock(block.getLocation(), s.arena.treasures.get(i)) && s.treasures.add(i)) {
                     plugin.message(p, "Treasure found! " + s.treasures.size() + "/" + Math.min(s.arena.target, s.arena.treasures.size()));
                     if (s.treasures.size() >= Math.min(s.arena.target, s.arena.treasures.size())) engine.win(s);
                 }
             }
             if (block != null && (block.getState() instanceof TileState || block.getType().isInteractable()) && !block.getType().name().endsWith("PRESSURE_PLATE")) e.setCancelled(true);
-            if (e.getItem() != null && !e.getItem().getType().isBlock() && e.getItem().getType() != Material.BOW && e.getItem().getType() != Material.CROSSBOW && !e.getItem().getType().isEdible()) e.setUseItemInHand(Event.Result.DENY);
+            if (e.getItem() != null) {
+                Material item = e.getItem().getType();
+                boolean throwable = (item == Material.SNOWBALL || item == Material.EGG) && engine.active(s);
+                if (!throwable && item != Material.BOW && item != Material.CROSSBOW && !item.isBlock() && !item.isEdible()) e.setUseItemInHand(Event.Result.DENY);
+            }
         } else if (block != null && arena(block.getLocation()) != null && !p.hasPermission("lumigames.admin")) e.setCancelled(true);
     }
     String plain(Component c) { return PlainTextComponentSerializer.plainText().serialize(c); }
@@ -220,6 +230,10 @@ final class GameListener implements Listener {
         }
     }
     @EventHandler(ignoreCancelled = true) public void splash(PotionSplashEvent e) { for (LivingEntity entity : e.getAffectedEntities()) if (entity instanceof Player p && engine.pending(p)) e.setIntensity(entity, 0); }
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void eggHatch(com.destroystokyo.paper.event.entity.ThrownEggHatchEvent e) {
+        if (e.getEgg().getPersistentDataContainer().has(PROJECTILE_ARENA)) e.setHatching(false);
+    }
     @EventHandler(ignoreCancelled = true) public void cloud(AreaEffectCloudApplyEvent e) { e.getAffectedEntities().removeIf(entity -> entity instanceof Player p && engine.pending(p)); }
     @EventHandler(ignoreCancelled = true) public void bow(EntityShootBowEvent e) { if (e.getEntity() instanceof Player p) { Session s = engine.session(p); if (engine.active(s) && s.arena.infiniteAmmo) e.setConsumeItem(false); } }
     @EventHandler(ignoreCancelled = true) public void explode(EntityExplodeEvent e) { e.blockList().removeIf(b -> arena(b.getLocation()) != null); }

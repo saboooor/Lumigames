@@ -460,6 +460,76 @@ class GameEngineTest {
         var event = mock(org.bukkit.event.entity.EntityDamageEvent.class); when(event.getEntity()).thenReturn(p);
         new GameListener(plugin).damage(event); verify(event).setCancelled(true);
     }
+    @Test void physicalEventsProtectFarmlandWithoutAHand() {
+        Player p = player();
+        var block = mock(org.bukkit.block.Block.class);
+        when(block.getType()).thenReturn(Material.FARMLAND);
+        when(block.getLocation()).thenReturn(arena.start);
+        var event = mock(org.bukkit.event.player.PlayerInteractEvent.class);
+        when(event.getAction()).thenReturn(org.bukkit.event.block.Action.PHYSICAL);
+        when(event.getPlayer()).thenReturn(p); when(event.getClickedBlock()).thenReturn(block);
+        new GameListener(plugin).interact(event);
+        verify(event).setCancelled(true);
+    }
+    @Test void bothHandsProtectContainersButOnlyMainHandFindsTreasure() {
+        Player p = player(); arena.mode = Arena.Mode.TREASURE;
+        arena.treasures.add(arena.start); arena.treasures.add(new Location(world, 3, 65, 4));
+        engine.join(p, arena, false);
+        var block = mock(org.bukkit.block.Block.class);
+        when(block.getType()).thenReturn(Material.CHEST); when(block.getLocation()).thenReturn(arena.start);
+        var state = mock(org.bukkit.block.Chest.class); when(block.getState()).thenReturn(state);
+        var event = mock(org.bukkit.event.player.PlayerInteractEvent.class);
+        when(event.getAction()).thenReturn(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK);
+        when(event.getPlayer()).thenReturn(p); when(event.getClickedBlock()).thenReturn(block);
+        GameListener listener = new GameListener(plugin);
+        when(event.getHand()).thenReturn(org.bukkit.inventory.EquipmentSlot.OFF_HAND);
+        listener.interact(event);
+        verify(event).setCancelled(true);
+        assertTrue(engine.session(p).treasures.isEmpty());
+        when(event.getHand()).thenReturn(org.bukkit.inventory.EquipmentSlot.HAND);
+        when(event.useInteractedBlock()).thenReturn(org.bukkit.event.Event.Result.DENY);
+        listener.interact(event);
+        assertTrue(engine.session(p).treasures.isEmpty());
+        when(event.useInteractedBlock()).thenReturn(org.bukkit.event.Event.Result.ALLOW);
+        listener.interact(event);
+        assertEquals(Set.of(0), engine.session(p).treasures);
+    }
+    @Test void arenaEggsCannotSpawnChickensAfterThePlayerLeaves() {
+        var egg = mock(org.bukkit.entity.Egg.class);
+        when(egg.getPersistentDataContainer()).thenReturn(new org.mockbukkit.mockbukkit.persistence.PersistentDataContainerMock());
+        var hatch = mock(com.destroystokyo.paper.event.entity.ThrownEggHatchEvent.class);
+        when(hatch.getEgg()).thenReturn(egg);
+        GameListener listener = new GameListener(plugin);
+        listener.eggHatch(hatch); verify(hatch, never()).setHatching(false);
+        Player p = player(); arena.paintball = true; engine.join(p, arena, false);
+        when(egg.getShooter()).thenReturn(p);
+        var launch = mock(org.bukkit.event.entity.ProjectileLaunchEvent.class);
+        when(launch.getEntity()).thenReturn(egg); listener.projectile(launch);
+        engine.leave(p);
+        listener.eggHatch(hatch); verify(hatch).setHatching(false);
+    }
+    @Test void restrictItemsInEitherHandAndAllowPaintballProjectiles() {
+        Player p = player(); arena.paintball = true; engine.join(p, arena, false);
+        var item = mock(org.bukkit.inventory.ItemStack.class);
+        var event = mock(org.bukkit.event.player.PlayerInteractEvent.class);
+        when(event.getPlayer()).thenReturn(p); when(event.getItem()).thenReturn(item);
+        when(event.getAction()).thenReturn(org.bukkit.event.block.Action.RIGHT_CLICK_AIR);
+        when(event.useInteractedBlock()).thenReturn(org.bukkit.event.Event.Result.DENY);
+        GameListener listener = new GameListener(plugin);
+        Material nonFoodTool = mock(Material.class);
+        for (var hand : List.of(org.bukkit.inventory.EquipmentSlot.HAND, org.bukkit.inventory.EquipmentSlot.OFF_HAND)) {
+            when(event.getHand()).thenReturn(hand);
+            when(item.getType()).thenReturn(nonFoodTool);
+            listener.interact(event);
+            verify(event).setUseItemInHand(org.bukkit.event.Event.Result.DENY);
+            clearInvocations(event);
+            for (Material projectile : List.of(Material.SNOWBALL, Material.EGG)) {
+                when(item.getType()).thenReturn(projectile);
+                listener.interact(event);
+                verify(event, never()).setUseItemInHand(org.bukkit.event.Event.Result.DENY);
+            }
+        }
+    }
     @Test void checkpointWriteFailureDoesNotAdvanceInMemoryProgress() throws Exception {
         Player p = player(); arena.checkpoints.put("one", new Location(world, 3, 65, 3)); engine.join(p, arena, false);
         Files.createDirectory(dir.resolve("progress.yml"));
