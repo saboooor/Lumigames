@@ -278,6 +278,8 @@ The original `Minigames/` tree remains available for comparison. Avoid treating 
 
 ## Validation
 
-`./gradlew test` covers snapshots and recovery, checkpoint persistence/order, race fairness, failed return teleports, write failures, countdown cancellation, spectator counts, elimination on disconnect, bounds, arena validation and rule input handling. Migration tests cover the legacy layouts, preview behavior, exact backups, repeated imports, conflicts, missing worlds, invalid YAML, equipment slots, commit failures and command permissions. Tests use Mockito plus MockBukkit's registry provider; they do not start a real Paper server. See [SMOKE_TEST.md](SMOKE_TEST.md) for the remaining in-server checks, including dialog rendering and actual combat/respawn event ordering.
+`./gradlew test` covers snapshots and recovery, checkpoint persistence/order, race fairness, failed return teleports, write failures, countdown cancellation, spectator counts, elimination on disconnect, bounds, arena validation and rule input handling. Migration tests cover the legacy layouts, preview behavior, exact backups, repeated imports, conflicts, missing worlds, invalid YAML, equipment slots, commit failures and command permissions. These unit tests use Mockito plus MockBukkit's registry provider.
+
+`./gradlew pluginTest` loads the built JAR on a MockBukkit server and checks its command aliases, resources, join and leave commands, blocked return retries and shutdown recovery. `check` and `build` run both suites. The simulated player records calls to `saveData()` because MockBukkit does not implement the player data file format. See [SMOKE_TEST.md](SMOKE_TEST.md) for live Paper checks, including native dialog rendering and combat and respawn event ordering.
 
 The native dialog implementation follows the [Paper dialog API](https://docs.papermc.io/paper/dev/dialogs/).
