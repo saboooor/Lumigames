@@ -96,8 +96,9 @@ final class Arena {
         c.set("corner1", corner1); c.set("corner2", corner2); c.set("red-spawn", redSpawn); c.set("blue-spawn", blueSpawn);
         c.set("red-flag", redFlag); c.set("blue-flag", blueFlag);
         c.set("checkpoints", null); checkpoints.forEach((key, value) -> c.set("checkpoints." + key, value));
-        c.set("checkpoint-plates", null); checkpointPlates.forEach((id, plates) -> c.set("checkpoint-plates." + id, plates));
-        c.set("treasures", treasures); c.set("rewards", rewards); c.set("loadout", Arrays.asList(loadout));
+        // The editor also uses this configuration as a rollback snapshot. Bukkit retains list references.
+        c.set("checkpoint-plates", null); checkpointPlates.forEach((id, plates) -> c.set("checkpoint-plates." + id, List.copyOf(plates)));
+        c.set("treasures", List.copyOf(treasures)); c.set("rewards", List.copyOf(rewards)); c.set("loadout", Arrays.asList(loadout));
     }
     static Arena load(String id, ConfigurationSection c) {
         Arena a = new Arena(id, Mode.valueOf(c.getString("mode", "SOLO")));
