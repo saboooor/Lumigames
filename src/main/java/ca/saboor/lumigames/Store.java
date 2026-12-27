@@ -23,6 +23,14 @@ final class Store {
         progress = DataFiles.read(file("progress.yml"));
     }
     File file(String name) { return new File(plugin.getDataFolder(), name); }
+    List<String> setupProblems(Arena arena) {
+        List<String> errors = arena.problems();
+        for (Arena other : arenas.values()) {
+            if (other != arena && other.enabled && arena.overlaps(other))
+                errors.add("Arena bounds overlap enabled arena " + other.id + ".");
+        }
+        return errors;
+    }
     void saveArenas() throws IOException {
         YamlConfiguration yaml = new YamlConfiguration(); arenas.forEach((id, a) -> a.save(yaml.createSection(id)));
         DataFiles.save(yaml, file("arenas.yml"));
