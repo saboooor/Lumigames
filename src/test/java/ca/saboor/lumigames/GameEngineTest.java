@@ -799,6 +799,26 @@ class GameEngineTest {
         engine.recover(p); assertTrue(engine.recovery(p.getUniqueId()).exists()); verify(p.getInventory(), never()).setContents(any());
     }
 
+    @Test void customScoringCountsDistinctSignsEvenWhenLocationHashesMatch() {
+        arena.mode = Arena.Mode.CUSTOM; arena.minPlayers = 2; arena.lobby = arena.start;
+        arena.corner1 = new Location(world, -10, 0, -10);
+        Player a = player(), b = player(); engine.join(a, arena, false); engine.join(b, arena, false);
+        engine.start(engine.match(arena));
+        var sign = mock(org.mockbukkit.mockbukkit.block.state.SignStateMock.class);
+        when(sign.line(1)).thenReturn(net.kyori.adventure.text.Component.text("score"));
+        when(sign.line(2)).thenReturn(net.kyori.adventure.text.Component.text(arena.id));
+        Location first = new Location(world, 1, 65, 1), second = new Location(world, -1, 65, -1);
+        // These different blocks have the same Location.hashCode() in Paper 1.21.10.
+        GameListener listener = new GameListener(plugin);
+        when(sign.getLocation()).thenReturn(first); listener.useSign(a, sign);
+        when(sign.getLocation()).thenReturn(first.clone()); listener.useSign(a, sign);
+        assertEquals(1, engine.session(a).score);
+        when(sign.getLocation()).thenReturn(second); listener.useSign(a, sign); listener.useSign(b, sign);
+        assertEquals(2, engine.session(a).score); assertEquals(1, engine.session(b).score);
+        engine.end(engine.match(arena), Set.of());
+        engine.join(a, arena, false); engine.join(b, arena, false); engine.start(engine.match(arena));
+        listener.useSign(a, sign); assertEquals(1, engine.session(a).score);
+    }
     @Test void ctfRequiresOwnFlagAtHomeAndScoresDelivery() {
         arena.mode = Arena.Mode.CTF; arena.teams = true; arena.minPlayers = 2; arena.lobby = arena.start; arena.target = 2;
         arena.redSpawn = arena.start; arena.blueSpawn = new Location(world, 15, 65, 15);
