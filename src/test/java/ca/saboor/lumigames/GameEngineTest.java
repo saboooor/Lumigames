@@ -447,6 +447,40 @@ class GameEngineTest {
         Player a = player(), observer = player(); engine.join(a, arena, false); engine.join(observer, arena, true);
         engine.tick(); assertEquals(Match.Phase.WAITING, engine.match(arena).phase);
     }
+    @Test void leaderboardCommandOpensNamedOrCurrentArenaAndSuggestsCompletions() {
+        GameCommands commands = new GameCommands(plugin); plugin.menus = mock(Menus.class); Player p = player();
+        commands.onCommand(p, null, "lg", new String[]{"leaderboard", "PARKOUR"});
+        verify(plugin.menus).leaderboard(p, arena);
+        engine.join(p, arena, false);
+        commands.onCommand(p, null, "lg", new String[]{"leaderboard"});
+        verify(plugin.menus, times(2)).leaderboard(p, arena);
+        assertEquals(List.of("leaderboard"), commands.onTabComplete(p, null, "lg", new String[]{"lead"}));
+        assertEquals(List.of(arena.id), commands.onTabComplete(p, null, "lg", new String[]{"leaderboard", "pa"}));
+    }
+    @Test void leaderboardCommandRequiresPlayPermissionAndAnArena() {
+        GameCommands commands = new GameCommands(plugin); plugin.menus = mock(Menus.class); Player p = player();
+        commands.onCommand(p, null, "lg", new String[]{"leaderboard"});
+        verify(plugin).error(p, "Specify an arena ID.");
+        commands.onCommand(p, null, "lg", new String[]{"leaderboard", "missing"});
+        verify(plugin).error(p, "Unknown arena: missing");
+        when(p.hasPermission("lumigames.play")).thenReturn(false);
+        commands.onCommand(p, null, "lg", new String[]{"leaderboard", arena.id});
+        verify(plugin).error(p, "You cannot play minigames.");
+        verifyNoInteractions(plugin.menus);
+    }
+    @Test void leaderboardBackReturnsToGameControlsDuringPlayAndDetailsOtherwise() {
+        Player p = player(); plugin.commands = new GameCommands(plugin);
+        Menus menus = spy(new Menus(plugin)); List<Menus.Button> actions = new ArrayList<>();
+        doAnswer(call -> {
+            actions.clear(); actions.addAll(call.getArgument(3)); return null;
+        }).when(menus).show(eq(p), anyString(), anyString(), anyList());
+        menus.leaderboard(p, arena); actions.getFirst().action().run();
+        verify(menus).detail(p, arena);
+        engine.join(p, arena, false); menus.leaderboard(p, arena); actions.getFirst().action().run();
+        verify(menus).playing(p, engine.session(p));
+        actions.stream().filter(b -> b.label().equals("Leaderboard")).findFirst().orElseThrow().action().run();
+        verify(p).performCommand("lumigames leaderboard parkour");
+    }
     @Test void fullMatchRejectsExtraPlayers() {
         arena.maxPlayers = 1; Player a = player(), b = player(); engine.join(a, arena, false); engine.join(b, arena, false);
         assertNull(engine.session(b)); assertFalse(engine.recovery(b.getUniqueId()).exists());

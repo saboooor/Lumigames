@@ -35,6 +35,7 @@ final class GameCommands implements CommandExecutor, TabCompleter {
                 case "join", "spectate" -> engine.join(p, arena(required(args, 1)), action.equals("spectate"));
                 case "info" -> plugin.menus.detail(p, arena(required(args, 1)));
                 case "stats" -> plugin.menus.stats(p, args.length > 1 ? arena(args[1]) : current(p));
+                case "leaderboard" -> plugin.menus.leaderboard(p, args.length > 1 ? arena(args[1]) : current(p));
                 case "loadout" -> loadout(p, required(args, 1));
                 case "hint" -> hint(p);
                 case "team" -> team(p, required(args, 1));
@@ -311,13 +312,13 @@ final class GameCommands implements CommandExecutor, TabCompleter {
             default -> throw new IllegalArgumentException("Unknown option.");
         }
     }
-    void help(Player p) { plugin.message(p, "/lg · /lg join <arena> · /lg spectate <arena> · /lg leave · /lg revert · /lg team <red|blue> · /lg stats <arena> · /lg admin"); }
+    void help(Player p) { plugin.message(p, "/lg · /lg join <arena> · /lg spectate <arena> · /lg leave · /lg revert · /lg team <red|blue> · /lg stats [arena] · /lg leaderboard [arena] · /lg admin"); }
     void adminHelp(Player p) {
         plugin.message(p, "/lg admin create <id> <mode> · edit <id> · set <id> <position> · clear-exit <id> · checkpoint <id> <name> · link-checkpoint/unlink-checkpoint <id> <name> · set-checkpoint <id> <player> <checkpoint> [plate-number] [teleport] · remove-checkpoint <id> <name> · loadout <id> · option <id> <key> <value> · reward <id> <console command|clear> · enable/disable/start/stop <id> · score <id> <player> <points> · delete <id> confirm · recover · migrate <preview|apply> [source]");
     }
     @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> values = new ArrayList<>();
-        if (args.length == 1) { values.addAll(List.of("join", "leave", "revert", "restart", "list", "info", "stats", "spectate", "team", "loadout", "hint", "help")); if (sender.hasPermission("lumigames.admin")) values.add("admin"); }
+        if (args.length == 1) { values.addAll(List.of("join", "leave", "revert", "restart", "list", "info", "stats", "leaderboard", "spectate", "team", "loadout", "hint", "help")); if (sender.hasPermission("lumigames.admin")) values.add("admin"); }
         else if (args[0].equals("admin") && sender.hasPermission("lumigames.admin")) {
             if (args.length == 2) values.addAll(List.of("create", "edit", "set", "clear-exit", "checkpoint", "link-checkpoint", "unlink-checkpoint", "set-checkpoint", "remove-checkpoint", "clear-treasures", "loadout", "remove-loadout", "option", "reward", "enable", "disable", "start", "stop", "score", "delete", "recover", "migrate", "help"));
             else if (args.length == 3 && args[1].equals("migrate")) values.addAll(List.of("preview", "apply"));

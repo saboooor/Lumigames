@@ -68,7 +68,7 @@ final class Menus {
         buttons.add(button("ender_pearl", "Join game", "Resume saved progress in solo games", () -> plugin.engine.join(p, fresh(a.id), false)));
         if (!a.solo()) buttons.add(button("spyglass", "Spectate", "Watch without taking part", () -> plugin.engine.join(p, fresh(a.id), true)));
         buttons.add(button("book", "Your statistics", "Wins, kills, deaths and best completion time", () -> stats(p, fresh(a.id))));
-        buttons.add(button("gold_ingot", "Leaderboard", "Top ten players by wins", () -> leaderboard(p, fresh(a.id))));
+        buttons.add(leaderboardButton(p, a));
         buttons.add(button("arrow", "Back", "Return to the game browser", () -> home(p, 0)));
         show(p, a.name, a.description + "\n" + a.mode + " · " + a.minPlayers + "–" + a.maxPlayers + " players · " + a.timeLimitLabel() + "\n" + (a.mode == Arena.Mode.SOLO ? "Saved checkpoints resume when you return." : "Multiplayer matches start with fresh progress."), buttons);
     }
@@ -83,6 +83,7 @@ final class Menus {
         if (!plugin.engine.running(s) && !s.spectator) buttons.add(button("chest", "Choose loadout", "Select a kit before the match starts", () -> loadouts(p)));
         if (s.arena.mode == Arena.Mode.TREASURE) buttons.add(button("compass", "Treasure hint", "Distance to the nearest undiscovered treasure", () -> plugin.commands.hint(p)));
         buttons.add(button("book", "Statistics", "View your results", () -> stats(p, fresh(s.arena.id))));
+        buttons.add(leaderboardButton(p, s.arena));
         buttons.add(button("oak_door", "Leave game", "Restore your inventory and return to your previous location", () -> plugin.engine.leave(p)));
         show(p, s.arena.name, (s.spectator ? "Spectating" : "Score: " + s.score + " · Lives: " + s.lives) + (s.team.isEmpty() ? "" : " · Team: " + s.team) + "\nCheckpoint: " + Objects.toString(s.checkpoint, "Start") + (s.carryingFlag ? "\nYou are carrying the enemy flag!" : ""), buttons);
     }
@@ -98,9 +99,15 @@ final class Menus {
         show(p, a.name + " · Statistics", "Played: " + store.stat(id, a.id, "plays") + "\nWins: " + store.stat(id, a.id, "wins") + "\nKills: " + store.stat(id, a.id, "kills") + "\nDeaths: " + store.stat(id, a.id, "deaths") + "\nBest completion: " + (store.stat(id, a.id, "best-ms") == 0 ? "No completed games" : store.stat(id, a.id, "best-ms") / 1000.0 + "s"),
             List.of(button("arrow", "Back", "Return", () -> home(p, 0))));
     }
+    Button leaderboardButton(Player p, Arena a) {
+        return button("gold_ingot", "Leaderboard", "Top ten players by wins", () -> command(p, "leaderboard " + a.id));
+    }
     void leaderboard(Player p, Arena a) {
         List<String> rows = plugin.store.leaderboard(a.id);
-        show(p, a.name + " · Leaderboard", rows.isEmpty() ? "No completed games yet." : String.join("\n", rows), List.of(button("arrow", "Back", "Return", () -> detail(p, fresh(a.id)))));
+        show(p, a.name + " · Leaderboard", rows.isEmpty() ? "No completed games yet." : String.join("\n", rows), List.of(button("arrow", "Back", "Return", () -> {
+            if (plugin.engine.session(p) == null) detail(p, fresh(a.id));
+            else home(p, 0);
+        })));
     }
     void admin(Player p, int page) {
         plugin.commands.adminPermission(p);
