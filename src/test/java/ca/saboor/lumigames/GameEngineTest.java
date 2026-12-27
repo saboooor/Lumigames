@@ -457,6 +457,45 @@ class GameEngineTest {
         engine.session(b).team = engine.session(a).team;
         engine.died(b, a); assertEquals(0, engine.session(a).score);
     }
+    @Test void duplicateTreasureSetupIsRejectedWithoutChangingTargets() throws Exception {
+        arena.mode = Arena.Mode.TREASURE;
+        Player admin = player();
+        var block = mock(org.bukkit.block.Block.class);
+        when(admin.getTargetBlockExact(6)).thenReturn(block);
+        when(block.getLocation()).thenReturn(new Location(world, 1, 65, 1));
+        GameCommands commands = new GameCommands(plugin);
+        String[] add = {"set", arena.id, "treasure"};
+        commands.admin(admin, add);
+        String original = Files.readString(dir.resolve("arenas.yml"));
+        assertThrows(IllegalArgumentException.class, () -> commands.admin(admin, add));
+        assertEquals(1, store.arenas.get(arena.id).treasures.size());
+        assertEquals(original, Files.readString(dir.resolve("arenas.yml")));
+    }
+    @Test void duplicateSavedTreasuresCannotCompleteAHuntWithOneClick() throws Exception {
+        arena.mode = Arena.Mode.TREASURE; arena.target = 2;
+        Location other = new Location(world, 3, 65, 2);
+        arena.treasures.addAll(List.of(arena.start, new Location(world, 1, 65, 1, 90, 10), other));
+        store.saveArenas();
+        Store loaded = new Store(plugin); loaded.load();
+        Arena hunt = loaded.arenas.get(arena.id);
+        assertEquals(List.of(arena.start, other), hunt.treasures);
+        Player p = player(); engine.join(p, hunt, false);
+        var block = mock(org.bukkit.block.Block.class);
+        var chest = mock(org.bukkit.block.Chest.class);
+        when(block.getType()).thenReturn(Material.CHEST); when(block.getState()).thenReturn(chest);
+        var event = mock(org.bukkit.event.player.PlayerInteractEvent.class);
+        when(event.getPlayer()).thenReturn(p); when(event.getClickedBlock()).thenReturn(block);
+        when(event.getAction()).thenReturn(org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK);
+        when(event.getHand()).thenReturn(org.bukkit.inventory.EquipmentSlot.HAND);
+        GameListener listener = new GameListener(plugin);
+        when(block.getLocation()).thenReturn(arena.start);
+        listener.interact(event); listener.interact(event);
+        assertEquals(Set.of(0), engine.session(p).treasures);
+        when(block.getLocation()).thenReturn(other);
+        listener.interact(event);
+        assertNull(engine.session(p));
+        assertEquals(1, store.stat(p.getUniqueId(), hunt.id, "wins"));
+    }
     @Test void arenaPermissionIsCheckedBeforeSnapshotCreation() {
         Player p = player(); arena.requirePermission = true; when(p.hasPermission("lumigames.arena.parkour")).thenReturn(false);
         engine.join(p, arena, false); assertNull(engine.session(p)); assertFalse(engine.recovery(p.getUniqueId()).exists());

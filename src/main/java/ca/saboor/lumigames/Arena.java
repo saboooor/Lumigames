@@ -128,7 +128,11 @@ final class Arena {
             for (Object raw : plates.getList(key, List.of())) if (raw instanceof Location location) locations.add(location);
             a.checkpointPlates.put(key, locations);
         }
-        for (Object o : c.getList("treasures", List.of())) if (o instanceof Location l) a.treasures.add(l);
+        // Older files can list the same block more than once, with different offsets or facing.
+        Set<Location> treasureBlocks = new HashSet<>();
+        for (Object o : c.getList("treasures", List.of())) if (o instanceof Location l) {
+            if (treasureBlocks.add(new Location(l.getWorld(), l.getBlockX(), l.getBlockY(), l.getBlockZ()))) a.treasures.add(l);
+        }
         a.rewards.addAll(c.getStringList("rewards"));
         List<?> kit = c.getList("loadout", List.of());
         for (int i = 0; i < Math.min(41, kit.size()); i++) if (kit.get(i) instanceof ItemStack item) a.loadout[i] = item;
