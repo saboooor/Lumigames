@@ -241,9 +241,31 @@ final class GameEngine {
         }
     }
     static int effectDuration(Match m) { return m.arena.timed() ? Math.max(1, m.remaining) * 20 : org.bukkit.potion.PotionEffect.INFINITE_DURATION; }
+    private void balanceTeams(List<Session> active) {
+        int red = (int) active.stream().filter(s -> s.team.equals("red")).count();
+        int difference = red - (active.size() - red);
+        String larger = difference > 0 ? "red" : "blue";
+        int moves = Math.abs(difference) / 2;
+        // Preserve balanced choices. If players left the lobby, move the last arrivals first.
+        for (Session s : active.reversed()) {
+            if (moves == 0) break;
+            if (!s.team.equals(larger)) continue;
+            s.team = larger.equals("red") ? "blue" : "red";
+            Player p = Bukkit.getPlayer(s.player);
+            if (p != null) plugin.message(p, "Moved to " + s.team + " to balance the teams.");
+            moves--;
+        }
+    }
     void start(Match m) {
         m.phase = Match.Phase.RUNNING; m.remaining = m.arena.duration;
         List<Session> active = players(m);
+        boolean balancedTeams = m.arena.teams && m.arena.mode != Arena.Mode.INFECTION;
+        if (balancedTeams) balanceTeams(active);
+        startParticipants(m, active);
+        // A blocked start teleport can still remove the only opponent.
+        if (balancedTeams && players(m).stream().map(s -> s.team).distinct().count() < 2) end(m, Set.of());
+    }
+    private void startParticipants(Match m, List<Session> active) {
         if (m.arena.mode == Arena.Mode.INFECTION) { active.forEach(s -> s.team = "blue"); if (!active.isEmpty()) active.getFirst().team = "red"; }
         for (Session s : active) { s.started = System.currentTimeMillis(); Player p = Bukkit.getPlayer(s.player); if (p != null) startPlayer(p, s); }
         // Start teleports can fail. Never grant a role or a forfeit win to a player who didn't start.
