@@ -101,6 +101,8 @@ Use `/lg admin unlink-checkpoint parkour first` while looking at a plate to remo
 
 Place a **heavy weighted pressure plate** at the finish. Any such plate inside the arena is a finish trigger. These materials can be changed in `config.yml`. Finish and checkpoint signs are also supported. Reusing a checkpoint ID moves its location without changing its order; remove and re-add it to change its order.
 
+Use `/lg info parkour` to preview your saved checkpoint and elapsed time before rejoining a solo course. During a solo run or race, open `/lg` to see how many stages you have completed and which checkpoint comes next. Reaching the finish too early also tells you which checkpoint to visit.
+
 ```text
 /lg admin option parkour name Sky Steps
 /lg admin option parkour description Reach the rooftop through every checkpoint.

@@ -303,10 +303,8 @@ final class GameEngine {
     }
     void checkpoint(Player p, String id) { checkpoint(p, id, null); }
     void checkpoint(Player p, String id, Location plateSpawn) {
-        Session s = session(p); if (!active(s) || s.arena.mode != Arena.Mode.SOLO && s.arena.mode != Arena.Mode.RACE) return;
-        List<String> order = new ArrayList<>(s.arena.checkpoints.keySet());
-        int current = order.indexOf(s.checkpoint), reached = order.indexOf(id);
-        if (reached < 0 || reached != current + 1 && !Objects.equals(id, s.checkpoint)) return;
+        Session s = session(p); if (!active(s) || !s.arena.course()) return;
+        if (id == null || !id.equals(s.checkpoint) && !id.equals(s.arena.courseProgress(s.checkpoint).next())) return;
         Location spawn = s.arena.checkpointSpawn(id, plateSpawn);
         if (spawn == null || !s.arena.inside(spawn)) return;
         // Moving across one plate must not write to disk every movement tick.
@@ -317,7 +315,7 @@ final class GameEngine {
         plugin.message(p, "Checkpoint saved · " + id);
     }
     void assignCheckpoint(UUID player, Arena arena, String id, Location spawn) throws IOException {
-        if (arena.mode != Arena.Mode.SOLO && arena.mode != Arena.Mode.RACE) throw new IllegalArgumentException("Checkpoints are available only in solo courses and races.");
+        if (!arena.course()) throw new IllegalArgumentException("Checkpoints are available only in solo courses and races.");
         if (!arena.checkpoints.containsKey(id)) throw new IllegalArgumentException("Unknown checkpoint: " + id);
         Location destination = arena.checkpointSpawn(id, spawn);
         if (destination == null || !arena.inside(destination)) throw new IllegalArgumentException("Checkpoint spawn must be inside a loaded arena world.");
@@ -341,9 +339,9 @@ final class GameEngine {
     }
     void finish(Player p) {
         Session s = session(p); if (!active(s)) return;
-        if (s.arena.mode != Arena.Mode.SOLO && s.arena.mode != Arena.Mode.RACE) { plugin.error(p, "This game is won through its objective."); return; }
-        String last = s.arena.checkpoints.isEmpty() ? null : new ArrayList<>(s.arena.checkpoints.keySet()).getLast();
-        if (!Objects.equals(last, s.checkpoint)) { plugin.error(p, "Visit all checkpoints in order first."); return; }
+        if (!s.arena.course()) { plugin.error(p, "This game is won through its objective."); return; }
+        String next = s.arena.courseProgress(s.checkpoint).next();
+        if (next != null) { plugin.error(p, "Visit checkpoint " + next + " before finishing."); return; }
         if (s.arena.solo()) win(s); else end(match(s.arena), Set.of(s.player));
     }
     void win(Session s) {

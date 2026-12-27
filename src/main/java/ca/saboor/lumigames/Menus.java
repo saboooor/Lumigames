@@ -79,7 +79,35 @@ final class Menus {
         buttons.add(button("book", "Your statistics", "Wins, kills, deaths and best completion time", () -> stats(p, fresh(a.id))));
         buttons.add(leaderboardButton(p, a));
         buttons.add(button("arrow", "Back", "Return to the game browser", () -> home(p, 0)));
-        show(p, a.name, a.description + "\n" + a.mode + " · " + a.minPlayers + "–" + a.maxPlayers + " players · " + a.timeLimitLabel() + "\n" + (a.mode == Arena.Mode.SOLO ? "Saved checkpoints resume when you return." : "Multiplayer matches start with fresh progress."), buttons);
+        String progress = a.course() ? courseStatus(p, a) : "Each game starts fresh.";
+        show(p, a.name, a.description + "\n" + a.mode + " · " + a.minPlayers + "–" + a.maxPlayers + " players · " + a.timeLimitLabel() + "\n" + progress, buttons);
+    }
+    private String courseStatus(Player p, Arena a) {
+        Session s = plugin.engine.session(p);
+        String checkpoint = null;
+        String status = a.mode == Arena.Mode.RACE ? "Each race starts fresh." : "Start a new run.";
+        if (s != null && s.arena == a) {
+            if (s.restoring) return "Returning to your pre-game state.";
+            if (s.spectator) return "Spectating";
+            if (plugin.engine.running(s)) {
+                checkpoint = s.checkpoint;
+                status = "Elapsed · " + s.elapsed() / 1000 + "s";
+            }
+        } else if (a.mode == Arena.Mode.SOLO) {
+            String saved = plugin.store.checkpoint(p.getUniqueId(), a.id);
+            if (saved != null && a.checkpoints.containsKey(saved)) {
+                long elapsed = plugin.store.elapsed(p.getUniqueId(), a.id);
+                if (!a.expired(elapsed)) {
+                    checkpoint = saved;
+                    status = "Saved · " + elapsed / 1000 + "s";
+                }
+            }
+        }
+        if (a.checkpoints.isEmpty()) return status + "\nNext · Finish";
+        Arena.CourseProgress progress = a.courseProgress(checkpoint);
+        return status + "\nCheckpoints · " + progress.completed() + "/" + a.checkpoints.size()
+            + (checkpoint == null ? "" : " · " + checkpoint)
+            + "\n" + (progress.next() == null ? "Next · Finish" : "Next checkpoint · " + progress.next());
     }
     void playing(Player p, Session s) {
         List<Button> buttons = new ArrayList<>();
@@ -94,7 +122,8 @@ final class Menus {
         buttons.add(button("book", "Statistics", "View your results", () -> stats(p, fresh(s.arena.id))));
         buttons.add(leaderboardButton(p, s.arena));
         buttons.add(button("oak_door", "Leave game", "Restore your inventory and return to your previous location", () -> plugin.engine.leave(p)));
-        show(p, s.arena.name, (s.spectator ? "Spectating" : "Score: " + s.score + " · Lives: " + s.lives) + (s.team.isEmpty() ? "" : " · Team: " + s.team) + "\nCheckpoint: " + Objects.toString(s.checkpoint, "Start") + (s.carryingFlag ? "\nYou are carrying the enemy flag!" : ""), buttons);
+        String status = s.arena.course() ? courseStatus(p, s.arena) : s.spectator ? "Spectating" : "Score: " + s.score + " · Lives: " + s.lives;
+        show(p, s.arena.name, status + (s.team.isEmpty() ? "" : " · Team: " + s.team) + (s.carryingFlag ? "\nYou are carrying the enemy flag!" : ""), buttons);
     }
     void loadouts(Player p) {
         Session s = plugin.engine.session(p); if (s == null) return;
