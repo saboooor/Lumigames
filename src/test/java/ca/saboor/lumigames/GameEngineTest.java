@@ -493,6 +493,72 @@ class GameEngineTest {
         engine.leave(p); assertTrue(engine.recovery(p.getUniqueId()).exists()); assertTrue(engine.session(p).restoring);
         when(p.isDead()).thenReturn(false); engine.recover(p); assertNull(engine.session(p));
     }
+    @Test void blockedWinSurvivesDisconnectAndOnlyPaysAfterSuccessfulRecovery() {
+        Player p = player(); UUID id = p.getUniqueId();
+        arena.rewards.add("give {player} diamond");
+        engine.join(p, arena, false);
+        engine.session(p).previousElapsed = 12345;
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.finish(p);
+        long finish = engine.session(p).finishTime;
+        engine.disconnect(p);
+        assertNull(engine.session(p)); assertTrue(engine.recovery(id).exists());
+        assertEquals(0, store.stat(id, arena.id, "wins"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+        Player reconnected = player();
+        when(reconnected.getUniqueId()).thenReturn(id);
+        bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(reconnected);
+        when(reconnected.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+        engine.recover(reconnected);
+        assertTrue(engine.pending(reconnected)); assertEquals(0, store.stat(id, arena.id, "wins"));
+        engine.tick(); engine.recover(reconnected); engine.tick();
+        assertFalse(engine.pending(reconnected));
+        verify(reconnected).saveData();
+        assertEquals(1, store.stat(id, arena.id, "wins"));
+        assertEquals(finish, store.stat(id, arena.id, "best-ms"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), eq("give Player diamond")));
+    }
+    @Test void repeatedDisconnectsWhileWinningNeverApplyToALaterGame() {
+        Player p = player(); UUID id = p.getUniqueId();
+        engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.finish(p); engine.disconnect(p); engine.recover(p); engine.disconnect(p);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        engine.recover(p);
+        assertEquals(1, store.stat(id, arena.id, "wins"));
+        engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+        engine.disconnect(p); engine.recover(p);
+        assertFalse(engine.pending(p)); assertEquals(1, store.stat(id, arena.id, "wins"));
+    }
+    @Test void changedRewardCommandsCannotApplyToAnEarlierDisconnectedWin() throws Exception {
+        Player p = player(), admin = player();
+        arena.rewards.add("give {player} gold_ingot");
+        engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.finish(p); engine.disconnect(p);
+        GameCommands commands = new GameCommands(plugin);
+        commands.admin(admin, new String[]{"reward", arena.id, "clear"});
+        commands.admin(admin, new String[]{"reward", arena.id, "give", "{player}", "diamond"});
+        engine.recover(p); engine.disconnect(p);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        engine.recover(p);
+        assertFalse(engine.pending(p)); verify(p).saveData();
+        assertEquals(1, store.stat(p.getUniqueId(), arena.id, "wins"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+    }
+    @Test void replacementArenaCannotPayAnOldWinOrBlockInventoryRecovery() {
+        Player p = player(); engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.finish(p); engine.disconnect(p);
+        Arena replacement = new Arena(arena.id, Arena.Mode.SOLO);
+        replacement.rewards.add("give {player} diamond"); store.arenas.put(arena.id, replacement);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        engine.recover(p);
+        verify(p).saveData(); assertFalse(engine.pending(p));
+        assertEquals(0, store.stat(p.getUniqueId(), arena.id, "wins"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+    }
     @Test void raceDoesNotResumeSavedCheckpoints() throws Exception {
         arena.mode = Arena.Mode.RACE; arena.minPlayers = 2; arena.lobby = arena.start;
         Player p = player(); store.checkpoint(p.getUniqueId(), arena.id, "one", 1000);

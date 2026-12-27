@@ -14,6 +14,8 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.title.Title;
 
 final class GameEngine {
+    private record PendingWin(Arena arena, long finishTime, List<String> rewards) {}
+    private final Map<UUID, PendingWin> disconnectedWins = new HashMap<>();
     final Lumigames plugin;
     final Store store;
     private final Set<UUID> closingInventories = new HashSet<>();
@@ -44,6 +46,7 @@ final class GameEngine {
         finally { internalTeleport.remove(p.getUniqueId()); }
     }
     void journal(Session s) throws IOException {
+        disconnectedWins.remove(s.player);
         var yaml = new YamlConfiguration();
         yaml.set("arena", s.arena.id); yaml.set("return", s.returnLocation); s.snapshot.save(yaml.createSection("snapshot"));
         DataFiles.save(yaml, recovery(s.player));
@@ -227,6 +230,19 @@ final class GameEngine {
             var source = Files.readAttributes(f.toPath(), BasicFileAttributes.class);
             var yaml = DataFiles.read(f);
             PlayerSnapshot snapshot = PlayerSnapshot.load(Objects.requireNonNull(yaml.getConfigurationSection("snapshot")));
+            PendingWin win = disconnectedWins.get(p.getUniqueId());
+            if (win != null && store.arenas.get(yaml.getString("arena")) == win.arena()) {
+                Session s = new Session(p.getUniqueId(), win.arena(), snapshot);
+                s.returnLocation = yaml.getLocation("return", snapshot.location());
+                s.restoring = true; s.pendingWin = true; s.finishTime = win.finishTime();
+                sessions.put(s.player, s);
+                leave(p);
+                return;
+            }
+            if (win != null) {
+                disconnectedWins.remove(p.getUniqueId());
+                plugin.getLogger().warning("Arena changed before recovery. Withheld pending win for " + p.getUniqueId() + " in " + win.arena().id);
+            }
             Location destination = yaml.getLocation("return", snapshot.location());
             // A reconnect has no live Session. Retry only a validated snapshot, without rereading YAML every tick.
             loginRetries.put(id, new LoginRecovery(snapshot, destination, source));
@@ -244,6 +260,10 @@ final class GameEngine {
         return false;
     }
     void disconnect(Player p) {
+        // Keep only the result. Reload the original inventory from the journal at login.
+        Session s = session(p);
+        if (s != null && s.pendingWin)
+            disconnectedWins.putIfAbsent(s.player, new PendingWin(s.arena, s.finishTime, List.copyOf(s.arena.rewards)));
         leave(p);
         loginRetries.remove(p.getUniqueId());
         sessions.remove(p.getUniqueId()); // The on-disk journal survives failed restores.
@@ -389,8 +409,14 @@ final class GameEngine {
         leave(p);
     }
     void completeWin(Player p, Session s) {
+        PendingWin pending = disconnectedWins.remove(s.player);
         try { store.win(s.player, s.arena.id, s.finishTime); }
         catch (IOException e) { plugin.failure(p, "Could not save your result; rewards were withheld", e); return; }
+        if (pending != null && !pending.rewards().equals(s.arena.rewards)) {
+            plugin.message(p, "Your win was saved. The arena's rewards changed during recovery.");
+            plugin.getLogger().warning("Withheld changed reward commands for " + s.player + " in " + s.arena.id);
+            return;
+        }
         plugin.message(p, "You won " + s.arena.name + " in " + s.finishTime / 1000.0 + "s!");
         List<String> rewards = List.copyOf(s.arena.rewards);
         for (int i = 0; i < rewards.size(); i++) {
