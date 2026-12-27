@@ -2,6 +2,7 @@ package ca.saboor.lumigames;
 
 import java.io.*;
 import java.nio.file.Files;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
@@ -19,6 +20,14 @@ final class GameEngine {
     final Map<String, Match> matches = new HashMap<>();
     final Map<String, BlockJournal> journals = new HashMap<>();
     final Set<UUID> internalTeleport = new HashSet<>();
+    private record LoginRecovery(PlayerSnapshot snapshot, Location destination, BasicFileAttributes source) {
+        boolean matches(File file) throws IOException {
+            var current = Files.readAttributes(file.toPath(), BasicFileAttributes.class);
+            return Objects.equals(source.fileKey(), current.fileKey()) && source.size() == current.size()
+                && source.lastModifiedTime().equals(current.lastModifiedTime());
+        }
+    }
+    private final Map<UUID, LoginRecovery> loginRetries = new HashMap<>();
     GameEngine(Lumigames plugin, Store store) { this.plugin = plugin; this.store = store; }
     File recovery(UUID id) { return store.file("recovery/" + id + ".yml"); }
     Session session(Player p) { return sessions.get(p.getUniqueId()); }
@@ -119,28 +128,46 @@ final class GameEngine {
     }
     boolean restore(Player p, PlayerSnapshot snapshot, Location destination) {
         if (p.isDead()) return false;
-        if (destination == null || destination.getWorld() == null) {
-            plugin.error(p, "Your return world is unavailable. Your saved inventory is safe; recovery will retry."); return false;
-        }
-        if (!teleport(p, destination)) { plugin.error(p, "Return teleport was blocked. Recovery will retry."); return false; }
         try {
+            if (destination == null || destination.getWorld() == null) {
+                plugin.error(p, "Your return world is unavailable. Your saved inventory is safe; recovery will retry."); return false;
+            }
+            LoginRecovery login = loginRetries.get(p.getUniqueId());
+            File file = recovery(p.getUniqueId());
+            if (!teleport(p, destination)) { plugin.error(p, "Return teleport was blocked. Recovery will retry."); return false; }
+            // Teleport and save callbacks can replace the journal during a successful retry.
+            if (login != null && !login.matches(file)) return false;
             snapshot.restore(p); p.saveData();
-            Files.deleteIfExists(recovery(p.getUniqueId()).toPath()); return true;
+            if (login != null && !login.matches(file)) return false;
+            Files.deleteIfExists(file.toPath()); return true;
         } catch (Exception e) { plugin.failure(p, "Recovery is pending; your saved state has been kept", e); return false; }
+    }
+    private void restoreLogin(Player p) {
+        LoginRecovery saved = loginRetries.get(p.getUniqueId());
+        if (saved != null && restore(p, saved.snapshot(), saved.destination())) {
+            loginRetries.remove(p.getUniqueId(), saved);
+            plugin.message(p, "Recovered your saved state from a previous minigame.");
+        }
     }
     void recover(Player p) {
         if (session(p) != null) { if (session(p).restoring) leave(p); return; }
-        File f = recovery(p.getUniqueId()); if (!f.exists() || p.isDead()) return;
+        UUID id = p.getUniqueId();
+        loginRetries.remove(id);
+        File f = recovery(id); if (!f.exists()) return;
         try {
+            var source = Files.readAttributes(f.toPath(), BasicFileAttributes.class);
             var yaml = DataFiles.read(f);
             PlayerSnapshot snapshot = PlayerSnapshot.load(Objects.requireNonNull(yaml.getConfigurationSection("snapshot")));
             Location destination = yaml.getLocation("return", snapshot.location());
-            if (restore(p, snapshot, destination)) plugin.message(p, "Recovered your saved state from a previous minigame.");
+            // A reconnect has no live Session. Retry only a validated snapshot, without rereading YAML every tick.
+            loginRetries.put(id, new LoginRecovery(snapshot, destination, source));
+            restoreLogin(p);
         } catch (Exception e) { plugin.failure(p, "Could not read your recovery file. Ask an administrator; it has been preserved", e); }
     }
     boolean pending(Player p) { return session(p) != null || recovery(p.getUniqueId()).exists(); }
     void disconnect(Player p) {
         leave(p);
+        loginRetries.remove(p.getUniqueId());
         sessions.remove(p.getUniqueId()); // The on-disk journal survives failed restores.
     }
     void cleanup(Match m) {
@@ -153,6 +180,15 @@ final class GameEngine {
         return m.players.stream().map(sessions::get).filter(Objects::nonNull).filter(s -> !s.spectator && !s.eliminated && !s.restoring).toList();
     }
     void tick() {
+        for (UUID id : List.copyOf(loginRetries.keySet())) {
+            Player p = Bukkit.getPlayer(id);
+            LoginRecovery saved = loginRetries.get(id);
+            if (p == null || sessions.containsKey(id) || saved == null) { loginRetries.remove(id); continue; }
+            try {
+                if (saved.matches(recovery(id))) restoreLogin(p);
+                else recover(p);
+            } catch (IOException e) { recover(p); } // Recheck a removed or unreadable journal through normal recovery.
+        }
         for (Match m : List.copyOf(matches.values())) {
             if (m.arena.solo()) continue;
             int count = players(m).size();

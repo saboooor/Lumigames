@@ -92,6 +92,81 @@ class GameEngineTest {
         when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
         restarted.recover(p); assertFalse(restarted.recovery(p.getUniqueId()).exists()); verify(p).setHealth(16);
     }
+    @Test void blockedLoginRecoveryRetriesWithoutALiveSession() {
+        Player p = player(); engine.join(p, arena, false);
+        GameEngine restarted = new GameEngine(plugin, store);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+        restarted.recover(p);
+        assertNull(restarted.session(p));
+        assertTrue(restarted.pending(p));
+        verify(p, never()).saveData();
+        restarted.tick();
+        assertFalse(restarted.pending(p));
+        assertFalse(restarted.recovery(p.getUniqueId()).exists());
+        restarted.tick();
+        verify(p, times(1)).saveData();
+    }
+    @Test void loginRetryUsesTheReplacementJournalInsteadOfDeletingItWithStaleState() throws Exception {
+        Player p = player(); engine.join(p, arena, false);
+        GameEngine restarted = new GameEngine(plugin, store);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+        restarted.recover(p);
+        var file = restarted.recovery(p.getUniqueId());
+        var corrected = DataFiles.read(file);
+        corrected.set("snapshot.health", 12.0);
+        DataFiles.save(corrected, file);
+        restarted.tick();
+        verify(p).setHealth(12.0); verify(p).saveData();
+        assertFalse(restarted.pending(p));
+    }
+    @Test void loginRetryNeverOverwritesACorruptReplacement() throws Exception {
+        Player p = player(); engine.join(p, arena, false);
+        GameEngine restarted = new GameEngine(plugin, store);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+        restarted.recover(p);
+        var file = restarted.recovery(p.getUniqueId()).toPath();
+        Files.writeString(file, "snapshot: {}");
+        restarted.tick(); restarted.tick();
+        verify(p, never()).saveData();
+        assertEquals("snapshot: {}", Files.readString(file));
+        assertTrue(restarted.pending(p));
+    }
+    @Test void loginSaveCallbackCannotDeleteANewerRecoveryFile() throws Exception {
+        Player p = player(); engine.join(p, arena, false);
+        GameEngine restarted = new GameEngine(plugin, store);
+        var file = restarted.recovery(p.getUniqueId());
+        var corrected = DataFiles.read(file);
+        corrected.set("snapshot.health", 12.0);
+        doAnswer(call -> { DataFiles.save(corrected, file); return null; }).doNothing().when(p).saveData();
+        restarted.recover(p);
+        assertTrue(file.exists());
+        restarted.tick();
+        verify(p).setHealth(12.0); assertFalse(restarted.pending(p));
+    }
+    @Test void loginRetryKeepsJournalUntilPlayerSaveSucceeds() {
+        Player p = player(); engine.join(p, arena, false);
+        GameEngine restarted = new GameEngine(plugin, store);
+        doThrow(new IllegalStateException("save failed")).doNothing().when(p).saveData();
+        restarted.recover(p);
+        assertTrue(restarted.pending(p));
+        restarted.tick();
+        assertFalse(restarted.pending(p));
+        verify(p, times(2)).saveData();
+    }
+    @Test void disconnectStopsLoginRetriesUntilNextLogin() {
+        Player p = player(); engine.join(p, arena, false);
+        GameEngine restarted = new GameEngine(plugin, store);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        restarted.recover(p);
+        restarted.disconnect(p);
+        clearInvocations(p);
+        restarted.tick();
+        verify(p, never()).teleport(any(Location.class), any(TeleportCause.class));
+        assertTrue(restarted.recovery(p.getUniqueId()).exists());
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        restarted.recover(p);
+        assertFalse(restarted.pending(p));
+    }
     @Test void failedRecoverySaveNeverChangesInventory() throws Exception {
         Player p = player(); Files.writeString(dir.resolve("recovery"), "not a directory");
         engine.join(p, arena, false);
