@@ -3,7 +3,7 @@ package ca.saboor.lumigames;
 import java.util.*;
 
 final class Match {
-    enum Phase { WAITING, COUNTDOWN, RUNNING }
+    enum Phase { WAITING, COUNTDOWN, RUNNING, ENDING }
     final Arena arena;
     final LinkedHashSet<UUID> players = new LinkedHashSet<>();
     Phase phase = Phase.WAITING;

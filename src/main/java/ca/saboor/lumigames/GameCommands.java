@@ -160,7 +160,7 @@ final class GameCommands implements CommandExecutor, TabCompleter {
         if (action.equals("stop")) { Match m = engine.matches.get(a.id); if (m != null) engine.end(m, Set.of()); plugin.message(p, "Stopped " + a.name); return; }
         if (action.equals("start")) {
             Match m = engine.matches.get(a.id);
-            if (m == null || a.solo() || m.phase == Match.Phase.RUNNING || engine.players(m).size() < a.minPlayers) throw new IllegalArgumentException("A waiting multiplayer match with enough players is required.");
+            if (m == null || a.solo() || m.phase == Match.Phase.RUNNING || m.phase == Match.Phase.ENDING || engine.players(m).size() < a.minPlayers) throw new IllegalArgumentException("A waiting multiplayer match with enough players is required.");
             engine.start(m); return;
         }
         if (action.equals("score")) {
