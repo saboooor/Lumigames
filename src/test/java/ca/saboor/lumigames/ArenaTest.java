@@ -34,6 +34,33 @@ class ArenaTest {
     @Test void arenaIdsCannotInjectYamlPathsOrCommands() {
         for (String invalid : List.of("../test", "a.b", "a b", "A", "", "a\nstop")) assertThrows(IllegalArgumentException.class, () -> new Arena(invalid, Arena.Mode.SOLO));
     }
+    @Test void requiredTeamModesRejectInvalidFilesAndAllowRepairs() {
+        GameCommands commands = new GameCommands(mock(Lumigames.class));
+        for (Arena.Mode mode : List.of(Arena.Mode.CTF, Arena.Mode.INFECTION)) {
+            Arena a = arena(); a.mode = mode; a.minPlayers = 2; a.lobby = a.start;
+            a.redFlag = a.redSpawn = a.start; a.blueFlag = a.blueSpawn = new Location(world, 5, 64, 5);
+            var yaml = new YamlConfiguration(); a.save(yaml);
+            Arena loaded = Arena.load(a.id, yaml);
+            assertFalse(loaded.problems().isEmpty());
+            commands.option(loaded, "teams", "true");
+            assertTrue(loaded.problems().isEmpty());
+            assertThrows(IllegalArgumentException.class, () -> commands.option(loaded, "teams", "false"));
+            assertTrue(loaded.teams);
+        }
+    }
+    @Test void incompatibleLateJoinCanBeTurnedOffButNeverOn() {
+        GameCommands commands = new GameCommands(mock(Lumigames.class));
+        for (Arena.Mode mode : List.of(Arena.Mode.RACE, Arena.Mode.LIVES, Arena.Mode.SPLEEF, Arena.Mode.INFECTION)) {
+            Arena a = new Arena("test", mode); a.lateJoin = true;
+            commands.option(a, "late-join", "false");
+            assertFalse(a.lateJoin);
+            assertThrows(IllegalArgumentException.class, () -> commands.option(a, "late-join", "true"));
+            assertFalse(a.lateJoin);
+        }
+        Arena kills = new Arena("test", Arena.Mode.KILLS);
+        commands.option(kills, "late-join", "true");
+        assertTrue(kills.lateJoin);
+    }
     @Test void numericAndBooleanRulesRejectInvalidInput() {
         assertEquals(5, GameCommands.integer("5", 1, 10));
         for (String invalid : List.of("0", "11", "NaN", "2147483648")) assertThrows(IllegalArgumentException.class, () -> GameCommands.integer(invalid, 1, 10));

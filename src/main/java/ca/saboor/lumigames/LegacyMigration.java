@@ -158,7 +158,7 @@ final class LegacyMigration {
         a.requirePermission = flag(c, "usepermissions", false);
         if (a.requirePermission) notes.add("Assign the new permission lumigames.arena." + id + "; legacy permission nodes are not reused.");
         a.lateJoin = flag(c, "latejoin", false);
-        if (a.lateJoin && Set.of(Arena.Mode.RACE, Arena.Mode.LIVES, Arena.Mode.SPLEEF, Arena.Mode.INFECTION).contains(a.mode)) { a.lateJoin = false; notes.add("Late joining disabled for objective fairness."); }
+        if (a.lateJoin && !a.allowsLateJoin()) { a.lateJoin = false; notes.add("Late joining disabled for objective fairness."); }
         a.start = firstLocation(c.get("startpos"), "startpos", notes);
         a.lobby = location(c.get("lobbypos"), "lobbypos", notes); a.exit = location(c.get("quitpos"), "quitpos", notes);
         a.spectator = location(c.get("spectatorpos"), "spectatorpos", notes);
