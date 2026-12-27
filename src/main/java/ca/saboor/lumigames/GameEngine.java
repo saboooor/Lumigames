@@ -20,6 +20,7 @@ final class GameEngine {
     private final Set<UUID> noRecoveryFile = new HashSet<>();
     final Map<String, Match> matches = new HashMap<>();
     final Map<String, BlockJournal> journals = new HashMap<>();
+    private final Set<UUID> restoresInProgress = new HashSet<>();
     final Set<UUID> internalTeleport = new HashSet<>();
     private record LoginRecovery(PlayerSnapshot snapshot, Location destination, BasicFileAttributes source) {
         boolean matches(File file) throws IOException {
@@ -161,6 +162,13 @@ final class GameEngine {
         }
     }
     boolean restore(Player p, PlayerSnapshot snapshot, Location destination) {
+        // Teleport and save callbacks can request another leave before the journal is deleted.
+        UUID id = p.getUniqueId();
+        if (!restoresInProgress.add(id)) return false;
+        try { return restoreOnce(p, snapshot, destination); }
+        finally { restoresInProgress.remove(id); }
+    }
+    private boolean restoreOnce(Player p, PlayerSnapshot snapshot, Location destination) {
         if (p.isDead()) return false;
         try {
             if (destination == null || destination.getWorld() == null) {
