@@ -320,6 +320,13 @@ final class GameEngine {
         if (game == null) restore(p, null);
         else if (game.restoring) leave(p, game);
     }
+    void recoverOnline() {
+        // One player's return can change the live online collection or replace a connection.
+        for (Player p : List.copyOf(Bukkit.getOnlinePlayers())) {
+            if (stopping) return;
+            if (Bukkit.getPlayer(p.getUniqueId()) == p) recover(p);
+        }
+    }
     boolean pending(Player p) {
         UUID id = p.getUniqueId();
         if (sessions.containsKey(id) || loginRetries.containsKey(id) || restoresInProgress.contains(id)) return true;

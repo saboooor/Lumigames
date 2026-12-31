@@ -33,7 +33,7 @@ public final class Lumigames extends JavaPlugin {
         getServer().getScheduler().runTaskTimer(this, engine::tick, 20, 20);
         long interval = Math.max(10, getConfig().getLong("autosave-seconds", 60)) * 20;
         getServer().getScheduler().runTaskTimer(this, () -> store.saveAsync(), interval, interval);
-        Bukkit.getOnlinePlayers().forEach(engine::recover);
+        engine.recoverOnline();
     }
     @Override public void onDisable() {
         if (engine != null) engine.shutdown();

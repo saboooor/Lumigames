@@ -152,7 +152,8 @@ final class GameCommands implements CommandExecutor, TabCompleter {
         }
         if (action.equals("recover")) {
             if (!engine.matches.isEmpty()) throw new IllegalArgumentException("Stop all matches before recovering blocks.");
-            engine.recoverBlocks(); Bukkit.getOnlinePlayers().forEach(engine::recover); plugin.message(p, "Recovery attempted; check console for worlds still unavailable."); return;
+            engine.recoverBlocks(); engine.recoverOnline();
+            plugin.message(p, "Recovery attempted; check console for worlds still unavailable."); return;
         }
         Arena a = arena(required(args, 1));
         if (action.equals("edit")) { plugin.menus.edit(p, a); return; }

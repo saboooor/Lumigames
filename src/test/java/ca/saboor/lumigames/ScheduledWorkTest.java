@@ -1,5 +1,6 @@
 package ca.saboor.lumigames;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
@@ -107,6 +108,46 @@ class ScheduledWorkTest extends GameEngineFixture {
         when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
         engine.leave(p);
         assertTrue(engine.session(p).restoring);
+    }
+
+    @Test void bulkRecoveryContinuesWhenATeleportRemovesAnotherOnlinePlayer() throws Exception {
+        Player first = player(), quitting = player(), last = player();
+        var online = new ArrayList<>(List.of(first, quitting, last));
+        bukkit.when(Bukkit::getOnlinePlayers).thenReturn(online);
+        for (Player p : online) { blockReturn(p); engine.disconnect(p); }
+        var id = quitting.getUniqueId();
+        when(first.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenAnswer(call -> {
+            engine.disconnect(quitting);
+            online.remove(quitting);
+            bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(null);
+            return true;
+        });
+        when(last.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        new GameCommands(plugin).admin(first, new String[] {"recover"});
+        verify(first).saveData();
+        verify(last).saveData();
+        assertTrue(engine.recovery(id).isFile());
+    }
+
+    @Test void bulkRecoveryCannotConsumeTheBackupOnADepartedConnection() throws Exception {
+        Player first = player(), quitting = player(), replacement = player();
+        bukkit.when(Bukkit::getOnlinePlayers).thenReturn(List.of(first, quitting));
+        for (Player p : List.of(first, quitting)) { blockReturn(p); engine.disconnect(p); }
+        var id = quitting.getUniqueId();
+        when(replacement.getUniqueId()).thenReturn(id);
+        when(quitting.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+        when(first.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenAnswer(call -> {
+            engine.disconnect(quitting);
+            bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(replacement);
+            return true;
+        });
+        new GameCommands(plugin).admin(first, new String[] {"recover"});
+        verify(quitting, never()).saveData();
+        verify(replacement, never()).saveData();
+        assertTrue(engine.recovery(id).isFile());
+        engine.recover(replacement);
+        verify(replacement).saveData();
+        assertFalse(engine.pending(replacement));
     }
 
     @Test void oneRetryCannotMakeTheTickEndAnotherPlayersReplacementSession() {
