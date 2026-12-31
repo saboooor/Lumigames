@@ -18,6 +18,7 @@ final class GameEngine {
     final Lumigames plugin;
     final Store store;
     private final Set<UUID> closingInventories = new HashSet<>();
+    private final Set<UUID> disconnecting = new HashSet<>();
     final Map<UUID, Session> sessions = new HashMap<>();
     private final Set<UUID> noRecoveryFile = new HashSet<>();
     final Map<String, Match> matches = new HashMap<>();
@@ -62,12 +63,12 @@ final class GameEngine {
         pendingWins.remove(s.player);
     }
     void join(Player p, Arena a, boolean spectate) {
-        if (closingInventories.contains(p.getUniqueId())) return;
+        if (closingInventories.contains(p.getUniqueId()) || disconnecting.contains(p.getUniqueId())) return;
         if (!p.hasPermission("lumigames.play")) { plugin.error(p, "You cannot join minigames."); return; }
         if (a.requirePermission && !p.hasPermission("lumigames.arena." + a.id)) { plugin.error(p, "You cannot enter this arena."); return; }
         if (spectate && !p.hasPermission("lumigames.spectate")) { plugin.error(p, "You cannot spectate."); return; }
         noRecoveryFile.remove(p.getUniqueId());
-        if (session(p) != null || recovery(p.getUniqueId()).exists()) { plugin.error(p, "Leave your current game or finish recovery first."); return; }
+        if (pending(p)) { plugin.error(p, "Leave your current game or finish recovery first."); return; }
         if (p.isDead() || p.isInsideVehicle() || !p.getPassengers().isEmpty()) { plugin.error(p, "Respawn and leave your vehicle before joining."); return; }
         if (!a.enabled || !a.problems().isEmpty()) { plugin.error(p, "This arena is unavailable or needs setup."); return; }
         Match current = matches.get(a.id);
@@ -206,17 +207,17 @@ final class GameEngine {
     private void restore(Player p, Session game) {
         UUID id = p.getUniqueId();
         if (!restoresInProgress.add(id)) return;
-        RecoveryJournal saved;
+        File file = recovery(id);
+        RecoveryJournal saved = null;
+        boolean restored = false;
         try {
-            File file = recovery(id);
             RecoveryJournal cached = game == null ? loginRetries.get(id) : game.recovery;
             if (Files.notExists(file.toPath())) {
-                if (game == null) {
-                    loginRetries.remove(id);
+                if (cached == null) {
                     pendingWins.remove(id);
                     return;
                 }
-                // Keep the live backup durable even if a blocked return ends in a disconnect.
+                // A validated login retry may hold the only copy, just like a live session.
                 DataFiles.createContent(cached.source(), file);
             }
             try {
@@ -242,25 +243,38 @@ final class GameEngine {
                 plugin.error(p, "Return teleport was blocked. Recovery will retry."); return;
             }
             // Teleports, inventory changes and saves can all run third-party callbacks.
-            if (!saved.matches(file)) return;
+            if (!currentRecovery(p, game, saved, file)) return;
             if (!saved.snapshot().restore(p)) {
                 plugin.error(p, "Your original game mode could not be restored. Recovery will retry."); return;
             }
-            if (!saved.matches(file)) return;
+            if (!currentRecovery(p, game, saved, file)) return;
             p.saveData();
-            if (!saved.matches(file)) return;
+            if (!currentRecovery(p, game, saved, file)) return;
             Files.delete(file.toPath());
+            restored = true;
         } catch (Exception e) {
             plugin.failure(p, "Recovery is pending; your saved state has been kept", e);
             return;
         } finally {
             restoresInProgress.remove(id);
+            // A callback can remove the file even on a failed teleport. On quit there
+            // may be no further tick with the cached copy. Never replace an edited file.
+            if (!restored && saved != null && Files.notExists(file.toPath())) {
+                try { DataFiles.createContent(saved.source(), file); }
+                catch (IOException e) { plugin.failure(p, "Could not recreate the missing recovery file for " + id, e); }
+            }
         }
         if (game != null) sessions.remove(id, game);
         loginRetries.remove(id);
         completeWin(p, saved);
         plugin.message(p, game == null ? "Recovered your saved state from a previous minigame."
             : "You left the minigame. Your inventory and location have been restored.");
+    }
+    private boolean currentRecovery(Player p, Session game, RecoveryJournal saved, File file) throws IOException {
+        // A disconnect inside a callback drops the session or login retry. The next
+        // connection must restore from disk even if the old Player still accepts writes.
+        boolean current = game == null ? loginRetries.get(p.getUniqueId()) == saved : session(p) == game;
+        return current && !p.isDead() && saved.matches(file);
     }
     void recover(Player p) {
         noRecoveryFile.remove(p.getUniqueId());
@@ -270,7 +284,7 @@ final class GameEngine {
     }
     boolean pending(Player p) {
         UUID id = p.getUniqueId();
-        if (sessions.containsKey(id)) return true;
+        if (sessions.containsKey(id) || loginRetries.containsKey(id) || restoresInProgress.contains(id)) return true;
         // Movement, damage and item events only need one negative lookup per connection.
         // Entry and explicit recovery always consult the file, even after a cached miss.
         if (noRecoveryFile.contains(id)) return false;
@@ -279,11 +293,16 @@ final class GameEngine {
         return false;
     }
     void disconnect(Player p) {
+        UUID id = p.getUniqueId();
+        if (!disconnecting.add(id)) return;
         Session s = session(p);
-        leave(p);
-        loginRetries.remove(p.getUniqueId());
-        if (s != null) sessions.remove(s.player, s); // The journal survives failed restores.
-        noRecoveryFile.remove(p.getUniqueId());
+        try { leave(p); }
+        finally {
+            loginRetries.remove(id);
+            if (s != null) sessions.remove(id, s); // The journal survives failed restores.
+            noRecoveryFile.remove(id);
+            disconnecting.remove(id);
+        }
     }
     void cleanup(Match m) {
         // The last leave may already have cleaned up before a reward started a new match.

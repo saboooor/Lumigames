@@ -11,11 +11,148 @@ import org.bukkit.inventory.PlayerInventory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class RecoveryJournalTest extends GameEngineFixture {
+    enum Callback { TELEPORT, INVENTORY, SAVE }
+
+    static Stream<Arguments> disconnects() {
+        return Stream.of(Callback.values()).flatMap(stage -> Stream.of(Arguments.of(stage, false), Arguments.of(stage, true)));
+    }
+
+    private void duringRestore(Player p, Callback stage, Runnable action) {
+        PlayerInventory inventory = p.getInventory();
+        switch (stage) {
+            case TELEPORT -> doAnswer(call -> { action.run(); return true; }).doReturn(true)
+                .when(p).teleport(any(Location.class), eq(TeleportCause.PLUGIN));
+            case INVENTORY -> doAnswer(call -> { action.run(); return null; }).doNothing().when(inventory).setContents(any());
+            case SAVE -> doAnswer(call -> { action.run(); return null; }).doNothing().when(p).saveData();
+        }
+    }
+
+    @ParameterizedTest @MethodSource("disconnects")
+    void disconnectDuringRecoveryCannotConsumeTheBackupOrPayTheOldConnection(Callback stage, boolean login) {
+        Player p = player();
+        UUID id = p.getUniqueId();
+        arena.rewards.add("reward {player}");
+        engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.finish(p);
+        if (login) engine.disconnect(p);
+        clearInvocations(p, p.getInventory());
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        duringRestore(p, stage, () -> engine.disconnect(p));
+        engine.recover(p);
+        assertNull(engine.session(p));
+        assertTrue(engine.recovery(id).isFile());
+        if (stage != Callback.SAVE) verify(p, never()).saveData();
+        assertEquals(0, store.stat(id, arena.id, "wins"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), anyString()), never());
+
+        Player replacement = player();
+        when(replacement.getUniqueId()).thenReturn(id);
+        bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(replacement);
+        engine.recover(replacement);
+        engine.tick();
+        verify(replacement).saveData();
+        assertFalse(engine.pending(replacement));
+        assertEquals(1, store.stat(id, arena.id, "wins"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), eq("reward Player")));
+    }
+
+    @ParameterizedTest @EnumSource(Callback.class)
+    void deathDuringRecoveryWaitsForRespawnBeforeCompleting(Callback stage) {
+        Player p = player();
+        engine.join(p, arena, false);
+        duringRestore(p, stage, () -> when(p.isDead()).thenReturn(true));
+        engine.finish(p);
+        engine.tick();
+        assertTrue(engine.recovery(p.getUniqueId()).isFile());
+        assertEquals(0, store.stat(p.getUniqueId(), arena.id, "wins"));
+        when(p.isDead()).thenReturn(false);
+        engine.recover(p);
+        assertFalse(engine.pending(p));
+        assertEquals(1, store.stat(p.getUniqueId(), arena.id, "wins"));
+    }
+
+    @Test void rewardDuringDisconnectCannotReenterTheDepartingPlayer() {
+        Player p = player();
+        arena.rewards.add("requeue");
+        bukkit.when(() -> Bukkit.dispatchCommand(any(), eq("requeue"))).thenAnswer(call -> {
+            engine.join(p, arena, false);
+            return true;
+        });
+        engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+        engine.finish(p);
+        engine.disconnect(p);
+        assertEquals(1, store.stat(p.getUniqueId(), arena.id, "wins"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), eq("requeue")));
+        assertFalse(engine.pending(p));
+        assertTrue(engine.matches.isEmpty());
+        engine.join(p, arena, false);
+        assertTrue(engine.active(engine.session(p)));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void missingJournalDuringLoginRetryCannotReleaseTemporaryGearOrLoseTheBackup(boolean disconnect) throws Exception {
+        Player p = player();
+        engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.disconnect(p);
+        engine.recover(p);
+        var file = engine.recovery(p.getUniqueId()).toPath();
+        String original = Files.readString(file);
+        Files.delete(file);
+        assertTrue(engine.pending(p));
+        engine.join(p, arena, false);
+        assertNull(engine.session(p));
+        if (disconnect) engine.disconnect(p);
+        else engine.tick();
+        assertEquals(original, Files.readString(file));
+        assertTrue(engine.pending(p));
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        engine.recover(p);
+        verify(p).saveData();
+        assertFalse(engine.pending(p));
+    }
+
+    @ParameterizedTest @EnumSource(Callback.class)
+    void disappearanceInsideADisconnectCallbackDoesNotDiscardTheOnlyBackup(Callback stage) throws Exception {
+        Player p = player();
+        engine.join(p, arena, false);
+        var file = engine.recovery(p.getUniqueId()).toPath();
+        String original = Files.readString(file);
+        duringRestore(p, stage, () -> assertDoesNotThrow(() -> Files.delete(file)));
+        engine.disconnect(p);
+        assertNull(engine.session(p));
+        assertTrue(engine.pending(p));
+        assertEquals(original, Files.readString(file));
+        engine.recover(p);
+        assertFalse(engine.pending(p));
+        verify(p, atLeastOnce()).setHealth(16.0);
+    }
+
+    @Test void aBlockedTeleportThatRemovesTheFileStillLeavesThePlayerRecoverable() throws Exception {
+        Player p = player();
+        engine.join(p, arena, false);
+        var file = engine.recovery(p.getUniqueId()).toPath();
+        String original = Files.readString(file);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenAnswer(call -> {
+            Files.delete(file);
+            return false;
+        }).thenReturn(true);
+        engine.disconnect(p);
+        assertEquals(original, Files.readString(file));
+        engine.recover(p);
+        verify(p).saveData();
+        assertFalse(engine.pending(p));
+    }
+
     @Test void liveReturnRechecksTheJournalAfterTeleportBeforeChangingInventory() throws Exception {
         Player p = player();
         engine.join(p, arena, false);
