@@ -25,7 +25,7 @@ final class GameEngine {
     final Map<String, BlockJournal> journals = new HashMap<>();
     private final Set<UUID> restoresInProgress = new HashSet<>();
     final Set<UUID> internalTeleport = new HashSet<>();
-    private final Map<UUID, RecoveryJournal> loginRetries = new HashMap<>();
+    private final Map<UUID, RecoveryFile> loginRetries = new HashMap<>();
     GameEngine(Lumigames plugin, Store store) { this.plugin = plugin; this.store = store; }
     File recovery(UUID id) { return store.file("recovery/" + id + ".yml"); }
     Session session(Player p) { return sessions.get(p.getUniqueId()); }
@@ -46,7 +46,7 @@ final class GameEngine {
     boolean active(Session s) { return running(s) && !s.spectator && !s.eliminated; }
     private boolean teleport(Player p, Location destination) {
         UUID id = p.getUniqueId();
-        if (destination == null || destination.getWorld() == null || !internalTeleport.add(id)) return false;
+        if (destination == null || !destination.isWorldLoaded() || !internalTeleport.add(id)) return false;
         Session game = session(p);
         boolean inGame = game != null && !game.restoring;
         try { return p.teleport(destination, TeleportCause.PLUGIN); }
@@ -233,17 +233,19 @@ final class GameEngine {
         RecoveryJournal saved = null;
         boolean restored = false;
         try {
-            RecoveryJournal cached = game == null ? loginRetries.get(id) : game.recovery;
+            RecoveryFile cached = game == null ? loginRetries.get(id) : game.recovery;
             if (Files.notExists(file.toPath())) {
                 if (cached == null) {
+                    loginRetries.remove(id);
                     pendingWins.remove(id);
                     return;
                 }
-                // A validated login retry may hold the only copy, just like a live session.
+                // A retry can hold the only copy. Recreate the exact source before validating it.
                 DataFiles.createContent(cached.source(), file);
             }
+            RecoveryFile loaded;
             try {
-                saved = RecoveryJournal.read(file, cached, id, p.getInventory().getSize());
+                loaded = RecoveryJournal.read(file, cached, id, p.getInventory().getSize());
             } catch (IOException | RuntimeException e) {
                 loginRetries.remove(id);
                 if (game == null || !game.recoveryReadFailed)
@@ -251,17 +253,22 @@ final class GameEngine {
                 if (game != null) game.recoveryReadFailed = true;
                 return;
             }
-            if (game == null) loginRetries.put(id, saved);
+            if (game == null) loginRetries.put(id, loaded);
             else {
                 game.recoveryReadFailed = false;
-                game.recovery = saved;
-                game.returnLocation = saved.destination();
+                game.recovery = loaded;
             }
+            if (loaded instanceof RecoveryFile.WaitingForWorld waiting) {
+                if (waiting != cached) plugin.error(p, "Waiting for world " + waiting.world() + " to load. Recovery will retry.");
+                return;
+            }
+            saved = (RecoveryJournal) loaded;
             if (p.isDead()) return; // PlayerRespawnEvent retries on the next tick.
-            if (saved.destination() == null || saved.destination().getWorld() == null) {
+            Location destination = saved.destination();
+            if (destination == null) {
                 plugin.error(p, "Your return world is unavailable. Your saved inventory is safe; recovery will retry."); return;
             }
-            if (!teleport(p, saved.destination())) {
+            if (!teleport(p, destination)) {
                 plugin.error(p, "Return teleport was blocked. Recovery will retry."); return;
             }
             // Teleports, inventory changes and saves can all run third-party callbacks.

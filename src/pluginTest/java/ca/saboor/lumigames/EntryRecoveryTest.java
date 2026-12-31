@@ -1,6 +1,7 @@
 package ca.saboor.lumigames;
 
 import java.io.File;
+import java.nio.file.Files;
 import org.bukkit.*;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.event.EventHandler;
@@ -63,6 +64,23 @@ class EntryRecoveryTest {
         assertRestored();
     }
 
+    @Test void aMissingFixedExitWaitsForItsWorldAndRetainsRealInventoryData() throws Exception {
+        assertTrue(player.performCommand("lg join course"));
+        String saved = Files.readString(journal.toPath());
+        String adjusted = saved.replaceFirst("world: world", "world: return_world");
+        assertNotEquals(saved, adjusted);
+        Files.writeString(journal.toPath(), adjusted);
+        assertTrue(player.performCommand("lg leave"));
+        server.getScheduler().performTicks(20);
+        assertEquals(0, player.saves);
+        assertEquals(adjusted, Files.readString(journal.toPath()));
+        assertFalse(player.getInventory().contains(Material.EMERALD));
+        Location exit = original.clone();
+        exit.setWorld(server.addSimpleWorld("return_world"));
+        server.getScheduler().performTicks(20);
+        assertRestoredAt(exit);
+    }
+
     @ParameterizedTest @ValueSource(strings = {"join course", "revert", "restart", "admin set-checkpoint course Runner one teleport"})
     void leaveDuringTeleportRestoresAfterTheDestinationIsApplied(String command) {
         if (!command.startsWith("join")) {
@@ -96,9 +114,13 @@ class EntryRecoveryTest {
     }
 
     private void assertRestored() {
+        assertRestoredAt(original);
+    }
+
+    private void assertRestoredAt(Location destination) {
         assertEquals(1, player.saves);
         assertFalse(journal.exists());
-        assertEquals(original, player.getLocation());
+        assertEquals(destination, player.getLocation());
         assertEquals(13, player.getLevel());
         assertEquals(36, player.getFireTicks());
         assertEquals(4, player.getFallDistance());

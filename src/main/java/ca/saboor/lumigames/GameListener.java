@@ -157,9 +157,9 @@ final class GameListener implements Listener {
     public void respawn(PlayerRespawnEvent e) {
         Player p = e.getPlayer(); Session s = engine.session(p);
         boolean lobby = engine.inLobby(s);
-        if (s != null) {
-            Location l = s.restoring ? s.returnLocation : engine.spawn(s);
-            if (l != null && l.getWorld() != null) e.setRespawnLocation(l);
+        if (s != null && !s.recoveryReadFailed) {
+            Location l = s.restoring ? s.recovery.destination() : engine.spawn(s);
+            if (l != null && l.isWorldLoaded()) e.setRespawnLocation(l);
         }
         nextTick(p, () -> {
             if (s == null || s.restoring) engine.recover(p);

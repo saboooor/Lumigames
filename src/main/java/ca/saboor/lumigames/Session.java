@@ -8,7 +8,7 @@ final class Session {
     final String sessionId = UUID.randomUUID().toString();
     final Arena arena;
     final PlayerSnapshot snapshot;
-    RecoveryJournal recovery;
+    RecoveryFile recovery;
     long started = System.currentTimeMillis();
     long previousElapsed;
     int lives, score;
@@ -16,7 +16,8 @@ final class Session {
     boolean joined, spectator, eliminated, restoring, carryingFlag, pendingWin;
     boolean preparing, recoveryReadFailed;
     long finishTime;
-    Location returnLocation, checkpointSpawn;
+    final Location returnLocation;
+    Location checkpointSpawn;
     final Set<Integer> treasures = new HashSet<>();
     final Set<Location> scoredSigns = new HashSet<>();
     Session(UUID player, Arena arena, PlayerSnapshot snapshot) {
