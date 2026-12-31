@@ -14,17 +14,60 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ScheduledWorkTest extends GameEngineFixture {
-    @Test void blockedModeOnRespawnCannotLeaveAPlayerActiveWithTheWrongAbilities() {
-        Player p = player();
-        engine.join(p, arena, false);
+    private Runnable respawnTask(Player p) {
         PlayerRespawnEvent respawn = mock(PlayerRespawnEvent.class);
         when(respawn.getPlayer()).thenReturn(p);
         new GameListener(plugin).respawn(respawn);
         var task = org.mockito.ArgumentCaptor.forClass(Runnable.class);
         verify(plugin).sync(task.capture());
+        return task.getValue();
+    }
+
+    @Test void normalRespawnStillEquipsTheCurrentPlayerOnce() {
+        Player p = player();
+        engine.join(p, arena, false);
+        clearInvocations(p, p.getInventory());
+        respawnTask(p).run();
+        verify(p).setHealth(20);
+        verify(p.getInventory()).clear();
+        verify(p, never()).saveData();
+        assertTrue(engine.active(engine.session(p)));
+    }
+
+    @Test void deferredRespawnCannotReequipAPlayerWhoAlreadyDiedAgain() {
+        Player p = player();
+        engine.join(p, arena, false);
+        Runnable task = respawnTask(p);
+        when(p.isDead()).thenReturn(true);
+        clearInvocations(p, p.getInventory());
+        task.run();
+        verify(p, never()).setHealth(anyDouble());
+        verify(p.getInventory(), never()).clear();
+    }
+
+    @Test void lobbyRespawnTaskCannotResetEquipmentOnceTheRoundHasStarted() {
+        arena.mode = Arena.Mode.KILLS;
+        arena.minPlayers = 2;
+        arena.lobby = new Location(world, 5, 65, 5);
+        Player p = player();
+        engine.join(p, arena, false);
+        engine.join(player(), arena, false);
+        Runnable task = respawnTask(p);
+        engine.start(engine.match(arena));
+        clearInvocations(p, p.getInventory());
+        task.run();
+        assertTrue(engine.active(engine.session(p)));
+        verify(p, never()).setHealth(anyDouble());
+        verify(p.getInventory(), never()).clear();
+    }
+
+    @Test void blockedModeOnRespawnCannotLeaveAPlayerActiveWithTheWrongAbilities() {
+        Player p = player();
+        engine.join(p, arena, false);
+        Runnable task = respawnTask(p);
         p.setGameMode(GameMode.CREATIVE);
         doNothing().when(p).setGameMode(GameMode.ADVENTURE);
-        task.getValue().run();
+        task.run();
         assertFalse(engine.pending(p));
         assertEquals(GameMode.SURVIVAL, p.getGameMode());
         verify(p).saveData();

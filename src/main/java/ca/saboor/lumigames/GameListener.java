@@ -62,7 +62,7 @@ final class GameListener implements Listener {
         if (!s.arena.inside(e.getTo())) {
             if (engine.active(s) && s.arena.elimination()) {
                 e.setTo(e.getFrom()); p.setHealth(0);
-            } else { Location target = s.spectator ? (s.arena.spectator == null ? s.arena.start : s.arena.spectator) : engine.spawn(s); e.setTo(target); p.setFallDistance(0); }
+            } else { e.setTo(engine.spawn(s)); p.setFallDistance(0); }
             return;
         }
         if (!engine.active(s)) return;
@@ -156,13 +156,15 @@ final class GameListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     public void respawn(PlayerRespawnEvent e) {
         Player p = e.getPlayer(); Session s = engine.session(p);
+        boolean lobby = engine.inLobby(s);
         if (s != null) {
-            Location l = s.restoring ? s.returnLocation : s.spectator ? (s.arena.spectator == null ? s.arena.start : s.arena.spectator) : engine.spawn(s);
+            Location l = s.restoring ? s.returnLocation : engine.spawn(s);
             if (l != null && l.getWorld() != null) e.setRespawnLocation(l);
         }
         nextTick(p, () -> {
             if (s == null || s.restoring) engine.recover(p);
-            else engine.prepare(p, s);
+            // A round starting after a lobby respawn has already supplied a fresh kit.
+            else if (!p.isDead() && (!lobby || engine.inLobby(s))) engine.prepare(p, s);
         });
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)

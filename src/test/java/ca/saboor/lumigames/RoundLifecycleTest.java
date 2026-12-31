@@ -6,6 +6,8 @@ import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +29,46 @@ class RoundLifecycleTest extends GameEngineFixture {
     private Match join(Player... participants) {
         for (Player p : participants) engine.join(p, arena, false);
         return engine.matches.get(arena.id);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void lobbyBoundaryAndRespawnUseTheLobbyUntilTheRoundStarts(boolean countdown) {
+        arena.teams = true;
+        Player first = player(), other = player();
+        Match match = join(first, other);
+        if (countdown) engine.tick();
+        var listener = new GameListener(plugin);
+        PlayerMoveEvent move = mock(PlayerMoveEvent.class);
+        when(move.getPlayer()).thenReturn(first);
+        when(move.getFrom()).thenReturn(arena.lobby);
+        when(move.getTo()).thenReturn(new Location(world, -1, 65, 3));
+        listener.move(move);
+        verify(move).setTo(arena.lobby);
+        PlayerRespawnEvent respawn = mock(PlayerRespawnEvent.class);
+        when(respawn.getPlayer()).thenReturn(first);
+        listener.respawn(respawn);
+        verify(respawn).setRespawnLocation(arena.lobby);
+        engine.start(match);
+        assertEquals(arena.redSpawn, engine.spawn(engine.session(first)));
+        verify(first).teleport(arena.redSpawn, TeleportCause.PLUGIN);
+    }
+
+    @Test void leavingAndRejoiningBeforeTheNextTickCannotKeepTheJuggernautRole() {
+        arena.mode = Arena.Mode.JUGGERNAUT;
+        arena.lateJoin = true;
+        Player boss = player(), next = player(), other = player();
+        Match match = join(boss, next, other);
+        engine.start(match);
+        assertEquals(boss.getUniqueId(), match.juggernaut);
+        engine.leave(boss);
+        clearInvocations(boss);
+        engine.join(boss, arena, false);
+        engine.tick();
+        assertEquals(next.getUniqueId(), match.juggernaut);
+        verify(boss, never()).addPotionEffect(any());
+        verify(next).addPotionEffect(any());
+        engine.died(other, next);
+        assertEquals(1, engine.session(next).score);
     }
 
     @ParameterizedTest @EnumSource(value = GameMode.class, names = {"SURVIVAL", "SPECTATOR", "ADVENTURE"})

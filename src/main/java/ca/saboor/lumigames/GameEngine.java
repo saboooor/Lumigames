@@ -93,9 +93,7 @@ final class GameEngine {
         Match m = match(a);
         if (a.teams) s.team = chooseTeam(m);
         sessions.put(s.player, s); m.players.add(s.player);
-        Location spawn = spectate ? (a.spectator == null ? a.start : a.spectator)
-            : a.solo() || m.phase == Match.Phase.RUNNING ? spawn(s) : a.lobby;
-        if (!enter(p, s, spawn)) return;
+        if (!enter(p, s, spawn(s))) return;
         plugin.message(p, "Joined " + a.name + ". /lg opens your game controls; /lg leave returns you.");
     }
     private boolean closeForEntry(Player p, Arena a, boolean spectate) {
@@ -125,6 +123,9 @@ final class GameEngine {
         return red <= blue ? "red" : "blue";
     }
     Location spawn(Session s) {
+        if (s.spectator) return (s.arena.spectator == null ? s.arena.start : s.arena.spectator).clone();
+        Match m = matches.get(s.arena.id);
+        if (!s.arena.solo() && m != null && m.inLobby()) return s.arena.lobby.clone();
         Location cp = s.checkpoint == null ? null : s.arena.checkpointSpawn(s.checkpoint, s.checkpointSpawn);
         if (cp != null && s.arena.inside(cp)) return cp.clone();
         if (s.arena.teams) return (s.team.equals("red") ? s.arena.redSpawn : s.arena.blueSpawn).clone();
@@ -214,6 +215,8 @@ final class GameEngine {
             Match m = matches.get(s.arena.id);
             if (m != null) {
                 m.players.remove(s.player);
+                // A late rejoin before the next role assignment is a different session.
+                if (s.player.equals(m.juggernaut)) m.juggernaut = null;
                 if (m.players.isEmpty()) cleanup(m);
                 // A replacement can arrive before the next one-second tick.
                 else if (m.phase == Match.Phase.COUNTDOWN && players(m).size() < m.arena.minPlayers)
