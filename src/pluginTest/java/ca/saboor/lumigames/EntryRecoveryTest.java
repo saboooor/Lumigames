@@ -2,11 +2,14 @@ package ca.saboor.lumigames;
 
 import java.io.File;
 import java.nio.file.Files;
+import net.kyori.adventure.text.Component;
 import org.bukkit.*;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerGameModeChangeEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
@@ -51,6 +54,60 @@ class EntryRecoveryTest {
     }
 
     @AfterEach void stop() { MockBukkit.unmock(); }
+
+    private void reconnect() {
+        server.getPluginManager().callEvent(new PlayerQuitEvent(player, Component.empty(), PlayerQuitEvent.QuitReason.DISCONNECTED));
+        server.getPluginManager().callEvent(new PlayerJoinEvent(player, Component.empty()));
+        server.getScheduler().performOneTick();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void shutdownDuringEntryCompletesTheDeferredReturn(boolean duringEquipment) {
+        server.getPluginManager().registerEvents(new Listener() {
+            @EventHandler public void disableDuringTeleport(PlayerTeleportEvent event) {
+                if (!duringEquipment && !original.equals(event.getTo())) server.getPluginManager().disablePlugin(plugin);
+            }
+            @EventHandler public void disableDuringModeChange(PlayerGameModeChangeEvent event) {
+                if (duringEquipment && event.getNewGameMode() == GameMode.ADVENTURE) server.getPluginManager().disablePlugin(plugin);
+            }
+        }, plugin);
+        assertTrue(player.performCommand("lg join course"));
+        assertFalse(plugin.isEnabled());
+        assertRestored();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void shutdownRetriesAnOnlineLoginEvenWithoutAnActiveSession(boolean removeFile) throws Exception {
+        assertTrue(player.performCommand("lg join course"));
+        var blocker = new Listener() {
+            int attempts;
+            @EventHandler public void blockQuitAndLogin(PlayerTeleportEvent event) {
+                if (++attempts <= 2) event.setCancelled(true);
+            }
+        };
+        server.getPluginManager().registerEvents(blocker, plugin);
+        reconnect();
+        assertEquals(2, blocker.attempts);
+        assertEquals(0, player.saves);
+        assertTrue(journal.isFile());
+        if (removeFile) Files.delete(journal.toPath());
+        server.getPluginManager().disablePlugin(plugin);
+        assertRestored();
+    }
+
+    @Test void shutdownPreservesTheOnlyCopyOfALoginBackupWaitingForAWorld() throws Exception {
+        assertTrue(player.performCommand("lg join course"));
+        String originalFile = Files.readString(journal.toPath());
+        String waiting = originalFile.replaceFirst("world: world", "world: unavailable");
+        assertNotEquals(originalFile, waiting);
+        Files.writeString(journal.toPath(), waiting);
+        reconnect();
+        assertEquals(0, player.saves);
+        Files.delete(journal.toPath());
+        server.getPluginManager().disablePlugin(plugin);
+        assertEquals(waiting, Files.readString(journal.toPath()));
+        assertEquals(0, player.saves);
+    }
 
     @Test void cancellingTheRequiredModeCannotLeaveACreativePlayerInTheCourse() {
         player.setGameMode(GameMode.CREATIVE);

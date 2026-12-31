@@ -26,12 +26,13 @@ final class GameEngine {
     private final Set<UUID> restoresInProgress = new HashSet<>();
     final Set<UUID> internalTeleport = new HashSet<>();
     private final Map<UUID, RecoveryFile> loginRetries = new HashMap<>();
+    private boolean stopping;
     GameEngine(Lumigames plugin, Store store) { this.plugin = plugin; this.store = store; }
     File recovery(UUID id) { return store.file("recovery/" + id + ".yml"); }
     Session session(Player p) { return sessions.get(p.getUniqueId()); }
     Match match(Arena a) { return matches.computeIfAbsent(a.id, ignored -> new Match(a)); }
     private boolean ready(Session s) {
-        return s != null && s.joined && sessions.get(s.player) == s && !s.restoring && !s.preparing && !internalTeleport.contains(s.player);
+        return !stopping && s != null && s.joined && sessions.get(s.player) == s && !s.restoring && !s.preparing && !internalTeleport.contains(s.player);
     }
     boolean inLobby(Session s) {
         if (!ready(s) || s.spectator || s.arena.solo()) return false;
@@ -63,7 +64,7 @@ final class GameEngine {
         pendingWins.remove(s.player);
     }
     private boolean eligibleToJoin(Player p, Arena a, boolean spectate) {
-        if (!p.isOnline()) return false;
+        if (stopping || !p.isOnline()) return false;
         if (!p.hasPermission("lumigames.play")) { plugin.error(p, "You cannot join minigames."); return false; }
         if (a.requirePermission && !p.hasPermission("lumigames.arena." + a.id)) { plugin.error(p, "You cannot enter this arena."); return false; }
         if (spectate && !p.hasPermission("lumigames.spectate")) { plugin.error(p, "You cannot spectate."); return false; }
@@ -328,6 +329,15 @@ final class GameEngine {
         if (recovery(id).exists()) return true;
         if (p.isOnline()) noRecoveryFile.add(id);
         return false;
+    }
+    void shutdown() {
+        if (stopping) return;
+        stopping = true;
+        // Players can remain online through a plugin disable. A login retry may hold
+        // the only backup, and an in-flight teleport or kit change must finish its leave.
+        for (Player p : List.copyOf(Bukkit.getOnlinePlayers())) {
+            if (session(p) != null || loginRetries.containsKey(p.getUniqueId())) leave(p);
+        }
     }
     void disconnect(Player p) {
         UUID id = p.getUniqueId();

@@ -14,6 +14,35 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ScheduledWorkTest extends GameEngineFixture {
+    @Test void shutdownInsideInventoryCloseCannotStrandAnEntrantInADisabledPlugin() {
+        Player p = player();
+        bukkit.when(Bukkit::getOnlinePlayers).thenReturn(List.of(p));
+        doCallRealMethod().when(plugin).onDisable();
+        doAnswer(call -> { plugin.onDisable(); return null; }).when(p).closeInventory();
+        engine.join(p, arena, false);
+        assertFalse(engine.pending(p));
+        assertTrue(engine.matches.isEmpty());
+        verify(p, never()).teleport(any(Location.class), any(TeleportCause.class));
+        verify(p.getInventory(), never()).clear();
+    }
+
+    @Test void aReturnCallbackCannotAdmitOtherPlayersDuringShutdown() {
+        Player leaving = player(), joining = player();
+        engine.join(leaving, arena, false);
+        bukkit.when(Bukkit::getOnlinePlayers).thenReturn(List.of(joining, leaving));
+        when(leaving.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenAnswer(call -> {
+            engine.join(joining, arena, false);
+            return true;
+        });
+        doCallRealMethod().when(plugin).onDisable();
+        plugin.onDisable();
+        assertFalse(engine.pending(joining));
+        assertFalse(engine.pending(leaving));
+        assertTrue(engine.matches.isEmpty());
+        verify(joining, never()).closeInventory();
+        verify(leaving).saveData();
+    }
+
     private Runnable respawnTask(Player p) {
         PlayerRespawnEvent respawn = mock(PlayerRespawnEvent.class);
         when(respawn.getPlayer()).thenReturn(p);

@@ -257,6 +257,8 @@ New recovery files record the player UUID and game session. Older files still re
 
 If the player dies or disconnects during a return, recovery resumes on respawn or login. Changes made during teleport, inventory or save callbacks are read again before recovery can finish. If a file disappears during a pending restore, Lumigames tries to recreate it from the cached copy without replacing an edited file.
 
+On shutdown, Lumigames stops accepting new players and attempts to restore online players, including anyone waiting for a login retry. A blocked return keeps its backup for the next startup or login.
+
 If recovery reports a damaged or misplaced file, keep a copy. Check the player UUID, server version, loaded worlds and the original backup. After repairing a login backup, run `/lg admin recover` with matches stopped or have that player reconnect. A player still leaving a live match retries automatically.
 
 Team results are decided for everyone who successfully joined before any winner commands run. If a winner disconnects before restoration succeeds, reconnecting to the same running server preserves their finish time and pending reward. A win requires a successful recovery for the same arena and session. Changing reward commands during a blocked return preserves the win but withholds the changed commands. Restarting the plugin clears pending results. If the arena definition is removed or replaced during the disconnect, recovery still restores the player and logs that the old result was withheld.

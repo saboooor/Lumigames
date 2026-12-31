@@ -36,7 +36,7 @@ public final class Lumigames extends JavaPlugin {
         Bukkit.getOnlinePlayers().forEach(engine::recover);
     }
     @Override public void onDisable() {
-        if (engine != null) for (Player p : Bukkit.getOnlinePlayers()) if (engine.session(p) != null) engine.disconnect(p);
+        if (engine != null) engine.shutdown();
         if (saveExecutor != null) {
             saveExecutor.shutdown();
             try {

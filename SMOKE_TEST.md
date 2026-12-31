@@ -27,3 +27,5 @@ Use a disposable Paper 1.21.10+ server, compatible Java clients and two accounts
 17. Have a test teleport listener run `/lg leave` for the player when they teleport into a course. Repeat while reverting or restarting. Verify that the player ends up outside at the original location with their saved equipment. Cancel the first return teleport and check that recovery stays pending until the next successful attempt.
 
 18. Block Adventure mode when a Creative player joins a course. Check that the player returns with their original location, inventory and game mode and no play is recorded. Repeat with Spectator mode on a spectator join and Survival mode in a building arena. Allow the change and check that the next join succeeds.
+
+19. Block a return through logout and the first login attempt. Verify the returning player cannot hit others or change blocks. Allow returns and disable the plugin before the next retry. Confirm the original gear and location are restored. Repeat with a missing return world and verify the backup survives shutdown and restores after the world loads.
