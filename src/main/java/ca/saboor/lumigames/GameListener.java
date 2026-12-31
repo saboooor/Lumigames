@@ -120,7 +120,10 @@ final class GameListener implements Listener {
             && !validProjectile(projectile, attacker, victim)) {
             e.setCancelled(true); return;
         }
-        if (victim == null) { if (attacker != null || engine.pending(p)) e.setCancelled(true); return; }
+        if (victim == null) {
+            if (engine.pending(p) || killer != null && engine.pending(killer)) e.setCancelled(true);
+            return;
+        }
         if (!engine.active(victim)) { e.setCancelled(true); return; }
         if (e instanceof EntityDamageByEntityEvent) {
             if (!engine.active(attacker) || attacker.arena != victim.arena || !victim.arena.pvp || victim.arena.teams && victim.team.equals(attacker.team)) { e.setCancelled(true); return; }
@@ -175,11 +178,14 @@ final class GameListener implements Listener {
         if (Set.of("lg", "lumigames", "minigame", "mg").contains(command) || plugin.getConfig().getStringList("allowed-commands").contains(command)) return;
         e.setCancelled(true); plugin.error(e.getPlayer(), "Use /lg leave before using other commands.");
     }
+    private boolean canBuildOutsideGame(Player p, Arena a) {
+        // A login may still have a temporary kit even though the old session is gone.
+        return !engine.pending(p) && (a == null || p.hasPermission("lumigames.admin") && !engine.matches.containsKey(a.id));
+    }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void breakBlock(BlockBreakEvent e) {
         Arena a = arena(e.getBlock().getLocation()); Session s = engine.session(e.getPlayer());
-        if (s == null && a == null) return;
-        if (s == null && e.getPlayer().hasPermission("lumigames.admin") && !engine.matches.containsKey(a.id)) return;
+        if (s == null) { if (!canBuildOutsideGame(e.getPlayer(), a)) e.setCancelled(true); return; }
         if (!engine.active(s) || s.arena != a || !a.breakBlocks || e.getBlock().getState() instanceof TileState
             || a.mode == Arena.Mode.SPLEEF && e.getBlock().getType() != Material.SNOW_BLOCK
             || !engine.record(e.getBlock(), a)) { e.setCancelled(true); return; }
@@ -188,8 +194,7 @@ final class GameListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void place(BlockPlaceEvent e) {
         Arena a = arena(e.getBlock().getLocation()); Session s = engine.session(e.getPlayer());
-        if (s == null && a == null) return;
-        if (s == null && e.getPlayer().hasPermission("lumigames.admin") && !engine.matches.containsKey(a.id)) return;
+        if (s == null) { if (!canBuildOutsideGame(e.getPlayer(), a)) e.setCancelled(true); return; }
         // Restrict placed blocks to simple solid blocks; no fluids, containers, gravity or redstone physics.
         Material t = e.getBlock().getType();
         if (e instanceof BlockMultiPlaceEvent || !engine.active(s) || s.arena != a || !a.placeBlocks || !Set.of(Material.STONE, Material.COBBLESTONE, Material.DIRT, Material.OAK_PLANKS, Material.WHITE_WOOL).contains(t)) { e.setCancelled(true); return; }
