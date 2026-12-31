@@ -10,11 +10,11 @@ val mockitoAgent = configurations.create("mockitoAgent")
 dependencies {
     compileOnly("io.papermc.paper:paper-api:1.21.10-R0.1-SNAPSHOT")
     testImplementation("io.papermc.paper:paper-api:1.21.10-R0.1-SNAPSHOT")
-    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
     testImplementation("org.mockito:mockito-core:5.15.2")
     testImplementation("org.mockbukkit.mockbukkit:mockbukkit-v1.21:4.98.0")
     mockitoAgent("org.mockito:mockito-core:5.15.2") { isTransitive = false }
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
 }
 tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8"; options.release.set(21) }
 tasks.test { useJUnitPlatform(); doFirst { jvmArgs("-javaagent:${mockitoAgent.singleFile}") } }
