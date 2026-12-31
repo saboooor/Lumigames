@@ -13,7 +13,7 @@ final class Session {
     long previousElapsed;
     int lives, score;
     String team = "", checkpoint, kit = "default";
-    boolean spectator, eliminated, restoring, carryingFlag, pendingWin;
+    boolean joined, spectator, eliminated, restoring, carryingFlag, pendingWin;
     boolean preparing, recoveryReadFailed;
     long finishTime;
     Location returnLocation, checkpointSpawn;
@@ -23,5 +23,6 @@ final class Session {
         this.player = player; this.arena = arena; this.snapshot = snapshot; lives = arena.lives;
         returnLocation = arena.exit == null ? snapshot.location().clone() : arena.exit.clone();
     }
-    long elapsed() { return previousElapsed + System.currentTimeMillis() - started; }
+    long elapsedAt(long now) { return previousElapsed + now - started; }
+    long elapsed() { return elapsedAt(System.currentTimeMillis()); }
 }

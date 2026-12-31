@@ -1,6 +1,7 @@
 package ca.saboor.lumigames;
 
 import java.util.List;
+import java.util.Set;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -139,6 +141,86 @@ class RoundLifecycleTest extends GameEngineFixture {
         assertFalse(engine.pending(runner));
         assertEquals(0, store.stat(runner.getUniqueId(), arena.id, "plays"));
         assertEquals(0, store.stat(runner.getUniqueId(), arena.id, "wins"));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void earlierRewardCannotEraseATeammatesWinByDisconnectingThem(boolean blocked) {
+        arena.mode = Arena.Mode.CUSTOM;
+        arena.teams = true;
+        arena.target = 1;
+        arena.rewards.add("pay {uuid}");
+        Player first = player(), opponent = player(), teammate = player();
+        Match match = join(first, opponent, teammate);
+        engine.start(match);
+        String firstReward = "pay " + first.getUniqueId(), teamReward = "pay " + teammate.getUniqueId();
+        bukkit.when(() -> Bukkit.dispatchCommand(any(), eq(firstReward))).thenAnswer(call -> {
+            if (blocked) when(teammate.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false, true);
+            engine.disconnect(teammate);
+            return true;
+        });
+        engine.score(engine.session(first), 1);
+        assertTrue(engine.matches.isEmpty());
+        assertEquals(1, store.stat(first.getUniqueId(), arena.id, "wins"));
+        assertEquals(0, store.stat(opponent.getUniqueId(), arena.id, "wins"));
+        assertEquals(blocked ? 0 : 1, store.stat(teammate.getUniqueId(), arena.id, "wins"));
+        assertEquals(blocked, engine.pending(teammate));
+        if (blocked) bukkit.verify(() -> Bukkit.dispatchCommand(any(), eq(teamReward)), never());
+        engine.recover(teammate);
+        engine.tick();
+        assertEquals(1, store.stat(teammate.getUniqueId(), arena.id, "wins"));
+        assertEquals(store.stat(first.getUniqueId(), arena.id, "best-ms"), store.stat(teammate.getUniqueId(), arena.id, "best-ms"));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), eq(firstReward)));
+        bukkit.verify(() -> Bukkit.dispatchCommand(any(), eq(teamReward)));
+    }
+
+    @Test void endingInsideALateJoinDoesNotPayAPlayerWhoNeverEntered() {
+        arena.mode = Arena.Mode.CUSTOM;
+        arena.teams = arena.lateJoin = true;
+        arena.target = 1;
+        Player first = player(), opponent = player(), late = player();
+        Match match = join(first, opponent);
+        engine.start(match);
+        when(late.teleport(arena.redSpawn, TeleportCause.PLUGIN)).thenAnswer(call -> {
+            engine.score(engine.session(first), 1);
+            return false;
+        });
+        engine.join(late, arena, false);
+        assertTrue(engine.matches.isEmpty());
+        assertEquals(1, store.stat(first.getUniqueId(), arena.id, "wins"));
+        assertEquals(0, store.stat(late.getUniqueId(), arena.id, "plays"));
+        assertEquals(0, store.stat(late.getUniqueId(), arena.id, "wins"));
+        assertFalse(engine.pending(late));
+    }
+
+    @Test void missingPlayerAtTheEndRecoversOnLoginWithoutKeepingAnOrphanSession() {
+        Player first = player(), absent = player();
+        Match match = join(first, absent);
+        engine.start(match);
+        var id = absent.getUniqueId();
+        bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(null);
+        engine.end(match, Set.of());
+        assertTrue(engine.matches.isEmpty());
+        assertNull(engine.session(absent));
+        assertTrue(engine.recovery(id).isFile());
+        bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(absent);
+        engine.recover(absent);
+        assertFalse(engine.pending(absent));
+        verify(absent).saveData();
+    }
+
+    @Test void aDecisiveDeathCannotRecreateTheMatchAfterTheVictimGoesOffline() {
+        arena.target = 1;
+        Player winner = player(), victim = player();
+        engine.start(join(winner, victim));
+        var id = victim.getUniqueId();
+        when(winner.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenAnswer(call -> {
+            bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(null);
+            return true;
+        });
+        engine.died(victim, winner);
+        assertTrue(engine.matches.isEmpty());
+        assertEquals(1, store.stat(winner.getUniqueId(), arena.id, "wins"));
+        assertTrue(engine.recovery(id).isFile());
     }
 
     @Test void replacementBetweenTicksGetsAFullCountdown() {

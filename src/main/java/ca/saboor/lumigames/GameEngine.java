@@ -31,7 +31,7 @@ final class GameEngine {
     Session session(Player p) { return sessions.get(p.getUniqueId()); }
     Match match(Arena a) { return matches.computeIfAbsent(a.id, ignored -> new Match(a)); }
     private boolean ready(Session s) {
-        return s != null && sessions.get(s.player) == s && !s.restoring && !s.preparing && !internalTeleport.contains(s.player);
+        return s != null && s.joined && sessions.get(s.player) == s && !s.restoring && !s.preparing && !internalTeleport.contains(s.player);
     }
     boolean inLobby(Session s) {
         if (!ready(s) || s.spectator || s.arena.solo()) return false;
@@ -96,7 +96,6 @@ final class GameEngine {
         Location spawn = spectate ? (a.spectator == null ? a.start : a.spectator)
             : a.solo() || m.phase == Match.Phase.RUNNING ? spawn(s) : a.lobby;
         if (!enter(p, s, spawn)) return;
-        if (!spectate) store.increment(s.player, a.id, "plays");
         plugin.message(p, "Joined " + a.name + ". /lg opens your game controls; /lg leave returns you.");
     }
     private boolean closeForEntry(Player p, Arena a, boolean spectate) {
@@ -167,8 +166,13 @@ final class GameEngine {
             if (arrived) {
                 prepare(p, s, s.spectator);
                 if (session(p) != s || s.restoring) return false;
+                // A reserved slot counts towards capacity, but cannot earn a team win until entry succeeds.
+                if (!s.joined) {
+                    s.joined = true;
+                    if (!s.spectator) store.increment(s.player, s.arena.id, "plays");
+                }
                 if (active(s)) showStart(p, s.arena);
-                return true;
+                return session(p) == s && !s.restoring;
             }
             plugin.error(p, "Entry teleport failed. Restoring your state.");
         } catch (RuntimeException e) { plugin.failure(p, "Could not prepare you for the game", e); }
@@ -478,15 +482,16 @@ final class GameEngine {
         if (s.arena.solo()) win(s); else end(match(s.arena), Set.of(s.player));
     }
     void win(Session s) {
-        Player p = Bukkit.getPlayer(s.player); if (p == null || session(p) != s || s.restoring) return;
+        Player p = Bukkit.getPlayer(s.player); if (p == null || !active(s)) return;
         long elapsed = s.elapsed();
         if (s.arena.solo() && s.arena.expired(elapsed)) plugin.message(p, "Time is up.");
-        else {
-            s.pendingWin = true; s.finishTime = elapsed;
-            pendingWins.put(s.player, new PendingWin(s.arena, store.arenas.get(s.arena.id), s.sessionId,
-                elapsed, List.copyOf(s.arena.rewards)));
-        }
+        else queueWin(s, elapsed);
         leave(p, s);
+    }
+    private void queueWin(Session s, long elapsed) {
+        s.pendingWin = true; s.finishTime = elapsed;
+        pendingWins.put(s.player, new PendingWin(s.arena, store.arenas.get(s.arena.id), s.sessionId,
+            elapsed, List.copyOf(s.arena.rewards)));
     }
     private void completeWin(Player p, RecoveryJournal saved) {
         UUID id = p.getUniqueId();
@@ -521,10 +526,20 @@ final class GameEngine {
         if (matches.get(m.arena.id) != m || m.phase == Match.Phase.ENDING) return;
         m.phase = Match.Phase.ENDING;
         try {
-            for (Session s : roster(m)) {
+            List<Session> all = roster(m);
+            // Decide every result before the first return or reward can disconnect a teammate.
+            long finished = System.currentTimeMillis();
+            for (Session s : all) {
+                if (s.joined && !s.spectator && !s.eliminated && !s.restoring && winners.contains(s.player))
+                    queueWin(s, s.elapsedAt(finished));
+            }
+            for (Session s : all) {
                 // A synchronous reward or teleport callback may have already moved this player.
-                Player p = Bukkit.getPlayer(s.player); if (p == null || session(p) != s) continue;
-                if (winners.contains(s.player)) win(s); else { plugin.message(p, "Match ended."); leave(p, s); }
+                if (sessions.get(s.player) != s || s.restoring) continue;
+                Player p = Bukkit.getPlayer(s.player);
+                if (p == null) { sessions.remove(s.player, s); continue; } // Recover on login.
+                if (!s.pendingWin) plugin.message(p, "Match ended.");
+                leave(p, s);
             }
             cleanup(m);
         } finally { m.phase = Match.Phase.WAITING; }
@@ -586,7 +601,8 @@ final class GameEngine {
                 default -> {}
             }
         }
-        if (victim.restoring) return;
+        // Scoring the kill may already have retired the match and detached this session.
+        if (!active(victim)) return;
         if (victim.arena.mode == Arena.Mode.INFECTION) victim.team = "red";
         if (victim.arena.elimination()) {
             if (--victim.lives <= 0) { victim.eliminated = true; victim.spectator = true; }
