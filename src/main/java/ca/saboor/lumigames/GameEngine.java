@@ -62,14 +62,21 @@ final class GameEngine {
         s.recovery = RecoveryJournal.write(recovery(s.player), s);
         pendingWins.remove(s.player);
     }
+    private boolean eligibleToJoin(Player p, Arena a, boolean spectate) {
+        if (!p.isOnline()) return false;
+        if (!p.hasPermission("lumigames.play")) { plugin.error(p, "You cannot join minigames."); return false; }
+        if (a.requirePermission && !p.hasPermission("lumigames.arena." + a.id)) { plugin.error(p, "You cannot enter this arena."); return false; }
+        if (spectate && !p.hasPermission("lumigames.spectate")) { plugin.error(p, "You cannot spectate."); return false; }
+        if (p.isDead() || p.isInsideVehicle() || !p.getPassengers().isEmpty()) {
+            plugin.error(p, "Respawn and leave your vehicle before joining."); return false;
+        }
+        return true;
+    }
     void join(Player p, Arena a, boolean spectate) {
         if (closingInventories.contains(p.getUniqueId()) || disconnecting.contains(p.getUniqueId())) return;
-        if (!p.hasPermission("lumigames.play")) { plugin.error(p, "You cannot join minigames."); return; }
-        if (a.requirePermission && !p.hasPermission("lumigames.arena." + a.id)) { plugin.error(p, "You cannot enter this arena."); return; }
-        if (spectate && !p.hasPermission("lumigames.spectate")) { plugin.error(p, "You cannot spectate."); return; }
+        if (!eligibleToJoin(p, a, spectate)) return;
         noRecoveryFile.remove(p.getUniqueId());
         if (pending(p)) { plugin.error(p, "Leave your current game or finish recovery first."); return; }
-        if (p.isDead() || p.isInsideVehicle() || !p.getPassengers().isEmpty()) { plugin.error(p, "Respawn and leave your vehicle before joining."); return; }
         if (!a.enabled || !a.problems().isEmpty()) { plugin.error(p, "This arena is unavailable or needs setup."); return; }
         Match current = matches.get(a.id);
         if (current != null && current.transitioning()) { plugin.error(p, "This match is starting or ending. Please try again."); return; }
@@ -105,7 +112,8 @@ final class GameEngine {
         try { p.closeInventory(); }
         catch (RuntimeException e) { plugin.failure(p, "Could not close your inventory. Join cancelled", e); return false; }
         finally { closingInventories.remove(id); }
-        if (!p.isOnline() || p.isDead()) return false;
+        // A close listener may have changed permissions or mounted the player.
+        if (!eligibleToJoin(p, a, spectate)) return false;
         // Other players can take the last slot, start the game or end it inside the callback.
         Match current = matches.get(a.id);
         if (!a.enabled || store.arenas.get(a.id) != definition || before != null && before != current

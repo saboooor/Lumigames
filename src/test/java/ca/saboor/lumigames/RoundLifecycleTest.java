@@ -31,6 +31,41 @@ class RoundLifecycleTest extends GameEngineFixture {
         return engine.matches.get(arena.id);
     }
 
+    @ParameterizedTest @ValueSource(strings = {"lumigames.play", "lumigames.arena.parkour", "lumigames.spectate"})
+    void inventoryCloseCanRevokeAdmissionBeforeTheSnapshot(String permission) {
+        Player p = player();
+        arena.requirePermission = true;
+        boolean spectate = permission.equals("lumigames.spectate");
+        doAnswer(call -> {
+            when(p.hasPermission(permission)).thenReturn(false);
+            return null;
+        }).doNothing().when(p).closeInventory();
+        engine.join(p, arena, spectate);
+        assertFalse(engine.pending(p));
+        assertTrue(engine.matches.isEmpty());
+        verify(p, never()).teleport(any(Location.class), any(TeleportCause.class));
+        verify(p.getInventory(), never()).clear();
+        when(p.hasPermission(permission)).thenReturn(true);
+        engine.join(p, arena, spectate);
+        assertEquals(spectate, engine.session(p).spectator);
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void mountingOrTakingAPassengerDuringInventoryCloseCancelsEntry(boolean mounted) {
+        Player p = player(), other = player();
+        Match match = join(other);
+        doAnswer(call -> {
+            if (mounted) when(p.isInsideVehicle()).thenReturn(true);
+            else when(p.getPassengers()).thenReturn(List.of(other));
+            return null;
+        }).when(p).closeInventory();
+        engine.join(p, arena, false);
+        assertFalse(engine.pending(p));
+        assertEquals(List.of(engine.session(other)), engine.players(match));
+        verify(p, never()).teleport(any(Location.class), any(TeleportCause.class));
+        verify(p.getInventory(), never()).clear();
+    }
+
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void lobbyBoundaryAndRespawnUseTheLobbyUntilTheRoundStarts(boolean countdown) {
         arena.teams = true;
