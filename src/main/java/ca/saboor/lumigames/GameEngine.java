@@ -43,11 +43,18 @@ final class GameEngine {
         return m != null && (s.arena.solo() ? !m.transitioning() : m.phase == Match.Phase.RUNNING);
     }
     boolean active(Session s) { return running(s) && !s.spectator && !s.eliminated; }
-    boolean teleport(Player p, Location l) {
-        if (l == null || l.getWorld() == null) return false;
-        internalTeleport.add(p.getUniqueId());
-        try { return p.teleport(l, TeleportCause.PLUGIN); }
-        finally { internalTeleport.remove(p.getUniqueId()); }
+    private boolean teleport(Player p, Location destination) {
+        UUID id = p.getUniqueId();
+        if (destination == null || destination.getWorld() == null || !internalTeleport.add(id)) return false;
+        Session game = session(p);
+        boolean inGame = game != null && !game.restoring;
+        try { return p.teleport(destination, TeleportCause.PLUGIN); }
+        finally {
+            internalTeleport.remove(id);
+            // PlayerTeleportEvent runs before the server applies the destination. A nested
+            // return would be overwritten by the outer teleport after deleting the backup.
+            if (inGame && game.restoring && session(p) == game) leave(p);
+        }
     }
     void journal(Session s) throws IOException {
         noRecoveryFile.remove(s.player);
@@ -148,8 +155,8 @@ final class GameEngine {
             if (m != null && s.player.equals(m.juggernaut)) p.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE, effectDuration(m), 1));
         }
     }
-    void startPlayer(Player p, Session s) {
-        if (!s.spectator && !s.restoring && session(p) == s) enter(p, s, spawn(s));
+    boolean startPlayer(Player p, Session s) {
+        return !s.spectator && !s.restoring && session(p) == s && enter(p, s, spawn(s));
     }
     private boolean enter(Player p, Session s, Location destination) {
         try {
@@ -193,7 +200,7 @@ final class GameEngine {
                     m.phase = Match.Phase.WAITING;
             }
         }
-        if (s.preparing) return; // Finish equipping before writing the original inventory back.
+        if (s.preparing || internalTeleport.contains(s.player)) return; // Finish the current operation before restoring.
         restore(p, s);
     }
     private void restore(Player p, Session game) {
@@ -419,7 +426,12 @@ final class GameEngine {
     }
     void revert(Player p) {
         Session s = session(p); if (!active(s)) { plugin.error(p, "You are not playing an active game."); return; }
-        if (teleport(p, spawn(s))) { p.setFallDistance(0); p.setFireTicks(0); }
+        teleportToSpawn(p, s);
+    }
+    boolean teleportToSpawn(Player p, Session s) {
+        if (session(p) != s || !active(s) || !teleport(p, spawn(s))) return false;
+        if (session(p) == s && !s.restoring) { p.setFallDistance(0); p.setFireTicks(0); }
+        return true;
     }
     void finish(Player p) {
         Session s = session(p); if (!active(s)) return;

@@ -95,10 +95,8 @@ final class GameCommands implements CommandExecutor, TabCompleter {
         engine.assignCheckpoint(uuid, arena, id, spawn);
         sender.sendMessage("Set " + args[1] + "'s checkpoint in " + arena.id + " to " + id + (selectedPlate ? " at linked plate " + (plates.indexOf(spawn) + 1) : " at its default spawn") + ".");
         if (online != null) plugin.message(online, "An administrator set your checkpoint in " + arena.name + " to " + id + "." + (session != null && session.arena == arena && !teleport ? " Use /lg revert to return there." : ""));
-        if (teleport) {
-            if (engine.teleport(online, engine.spawn(session))) { online.setFallDistance(0); online.setFireTicks(0); }
-            else sender.sendMessage("Checkpoint saved, but the teleport was blocked. The player can retry with /lg revert.");
-        }
+        if (teleport && !engine.teleportToSpawn(online, session))
+            sender.sendMessage("Checkpoint saved, but the teleport was blocked. The player can retry with /lg revert.");
     }
     Arena current(Player p) { Session s = engine.session(p); if (s == null) throw new IllegalArgumentException("Specify an arena ID."); return s.arena; }
     Arena arena(String id) { Arena a = store.arenas.get(id.toLowerCase(Locale.ROOT)); if (a == null) throw new IllegalArgumentException("Unknown arena: " + id); return a; }
@@ -120,7 +118,7 @@ final class GameCommands implements CommandExecutor, TabCompleter {
         if (!engine.active(s) || s.arena.mode != Arena.Mode.SOLO) throw new IllegalArgumentException("Restart is available while playing a solo course.");
         store.checkpoint(s.player, s.arena.id, null, 0);
         s.checkpoint = null; s.checkpointSpawn = null; s.previousElapsed = 0; s.started = System.currentTimeMillis();
-        engine.startPlayer(p, s); plugin.message(p, "Course restarted; saved progress cleared.");
+        if (engine.startPlayer(p, s)) plugin.message(p, "Course restarted; saved progress cleared.");
     }
     void loadout(Player p, String kit) {
         Session s = engine.session(p);
