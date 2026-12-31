@@ -4,6 +4,7 @@ import java.util.List;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -23,6 +24,121 @@ class RoundLifecycleTest extends GameEngineFixture {
     private Match join(Player... participants) {
         for (Player p : participants) engine.join(p, arena, false);
         return engine.matches.get(arena.id);
+    }
+
+    @Test void aLobbyTeleportCannotStartAMatchBeforeThePlayerHasJoined() throws Exception {
+        Player first = player(), other = player();
+        Match match = join(first);
+        GameCommands commands = new GameCommands(plugin);
+        String[] start = {"start", arena.id};
+        when(other.teleport(arena.lobby, TeleportCause.PLUGIN)).thenAnswer(call -> {
+            assertThrows(IllegalArgumentException.class, () -> commands.admin(first, start));
+            return true;
+        });
+        engine.join(other, arena, false);
+        assertEquals(Match.Phase.WAITING, match.phase);
+        commands.admin(first, start);
+        assertEquals(Match.Phase.RUNNING, match.phase);
+        verify(first).teleport(arena.start, TeleportCause.PLUGIN);
+        verify(other).teleport(arena.start, TeleportCause.PLUGIN);
+    }
+
+    @Test void spawnCallbacksCannotAwardPointsOrCountDeathsBeforeTheRoundStarts() {
+        arena.mode = Arena.Mode.CUSTOM;
+        arena.target = 1;
+        Player first = player(), last = player();
+        Match match = join(first, last);
+        when(last.teleport(arena.start, TeleportCause.PLUGIN)).thenAnswer(call -> {
+            engine.died(last, first);
+            engine.score(engine.session(first), 1);
+            return true;
+        });
+        engine.start(match);
+        assertEquals(0, store.stat(last.getUniqueId(), arena.id, "deaths"));
+        assertEquals(0, store.stat(first.getUniqueId(), arena.id, "wins"));
+        assertTrue(engine.active(engine.session(first)));
+        assertTrue(engine.active(engine.session(last)));
+        engine.score(engine.session(first), 1);
+        assertEquals(1, store.stat(first.getUniqueId(), arena.id, "wins"));
+    }
+
+    @Test void startClosesLobbyChangesAndAllowsLateJoinsOnlyAfterSpawning() {
+        arena.teams = true;
+        arena.lateJoin = true;
+        Player first = player(), other = player(), late = player();
+        Match match = join(first, other);
+        GameCommands commands = new GameCommands(plugin);
+        when(first.teleport(arena.redSpawn, TeleportCause.PLUGIN)).thenAnswer(call -> {
+            assertThrows(IllegalArgumentException.class, () -> commands.admin(first, new String[]{"start", arena.id}));
+            assertThrows(IllegalArgumentException.class, () -> commands.team(other, "blue"));
+            assertThrows(IllegalArgumentException.class, () -> commands.loadout(other, "default"));
+            engine.join(late, arena, false);
+            assertFalse(engine.pending(late));
+            return true;
+        });
+        engine.start(match);
+        engine.join(late, arena, false);
+        assertTrue(engine.active(engine.session(late)));
+        assertEquals(3, engine.players(match).size());
+    }
+
+    @ParameterizedTest @EnumSource(value = Arena.Mode.class, names = {"RACE", "CUSTOM", "JUGGERNAUT", "KILLS"})
+    void failedOpponentSpawnNeverOpensAnUncontestedRound(Arena.Mode mode) {
+        arena.mode = mode;
+        arena.target = 1;
+        Player first = player(), blocked = player(), observer = player();
+        Match match = join(first, blocked);
+        engine.join(observer, arena, true);
+        when(blocked.teleport(arena.start, TeleportCause.PLUGIN)).thenReturn(false);
+        engine.start(match);
+        // A course or score sign can be triggered before the next tick.
+        if (mode == Arena.Mode.RACE) engine.finish(first);
+        if (mode == Arena.Mode.CUSTOM) engine.score(engine.session(first), 1);
+        assertEquals(0, store.stat(first.getUniqueId(), arena.id, "wins"));
+        assertTrue(engine.matches.isEmpty());
+        for (Player p : List.of(first, blocked, observer)) assertFalse(engine.pending(p));
+    }
+
+    @Test void theConfiguredMinimumMustReachTheStartingLine() {
+        arena.minPlayers = 3;
+        arena.countdown = 0;
+        Player first = player(), second = player(), third = player();
+        join(first, second, third);
+        when(third.teleport(arena.start, TeleportCause.PLUGIN)).thenReturn(false);
+        engine.tick();
+        assertTrue(engine.matches.isEmpty());
+        for (Player p : List.of(first, second, third)) assertFalse(engine.pending(p));
+    }
+
+    @Test void missingPlayerAtSpawnKeepsTheBackupButDoesNotCountAsAnOpponent() {
+        arena.mode = Arena.Mode.LIVES;
+        Player first = player(), absent = player();
+        Match match = join(first, absent);
+        var id = absent.getUniqueId();
+        bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(null);
+        engine.start(match);
+        assertTrue(engine.matches.isEmpty());
+        assertFalse(engine.pending(first));
+        assertEquals(0, store.stat(first.getUniqueId(), arena.id, "wins"));
+        assertNull(engine.session(absent));
+        assertTrue(engine.recovery(id).isFile());
+        bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(absent);
+        engine.recover(absent);
+        verify(absent).saveData();
+        assertFalse(engine.pending(absent));
+    }
+
+    @Test void anInterruptedSoloEntryCannotRecordAWin() {
+        arena.mode = Arena.Mode.SOLO;
+        Player runner = player();
+        when(runner.teleport(arena.start, TeleportCause.PLUGIN)).thenAnswer(call -> {
+            engine.finish(runner);
+            return false;
+        });
+        engine.join(runner, arena, false);
+        assertFalse(engine.pending(runner));
+        assertEquals(0, store.stat(runner.getUniqueId(), arena.id, "plays"));
+        assertEquals(0, store.stat(runner.getUniqueId(), arena.id, "wins"));
     }
 
     @Test void replacementBetweenTicksGetsAFullCountdown() {

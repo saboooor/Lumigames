@@ -106,7 +106,7 @@ final class GameCommands implements CommandExecutor, TabCompleter {
     void adminPermission(Player p) { if (!p.hasPermission("lumigames.admin")) throw new IllegalArgumentException("You cannot manage arenas."); }
     void editable(Arena a) { if (engine.matches.containsKey(a.id)) throw new IllegalArgumentException("Stop the active match before editing this arena."); }
     void team(Player p, String name) {
-        Session s = engine.session(p); if (s == null || s.restoring || s.spectator || !s.arena.teams || engine.running(s)) throw new IllegalArgumentException("Choose a team in a team game's lobby.");
+        Session s = engine.session(p); if (!engine.inLobby(s) || !s.arena.teams) throw new IllegalArgumentException("Choose a team in a team game's lobby.");
         if (!name.equals("red") && !name.equals("blue")) throw new IllegalArgumentException("Choose red or blue.");
         if (s.team.equals(name)) return;
         Match m = engine.match(s.arena);
@@ -124,7 +124,7 @@ final class GameCommands implements CommandExecutor, TabCompleter {
     }
     void loadout(Player p, String kit) {
         Session s = engine.session(p);
-        if (s == null || s.restoring || s.spectator || engine.running(s)) throw new IllegalArgumentException("Choose a loadout while waiting in the lobby.");
+        if (!engine.inLobby(s)) throw new IllegalArgumentException("Choose a loadout while waiting in the lobby.");
         if (!kit.equals("default") && !s.arena.kits.containsKey(kit)) throw new IllegalArgumentException("Unknown loadout.");
         s.kit = kit; engine.prepare(p, s, false); plugin.message(p, "Selected loadout: " + kit);
     }
@@ -160,8 +160,8 @@ final class GameCommands implements CommandExecutor, TabCompleter {
         if (action.equals("stop")) { Match m = engine.matches.get(a.id); if (m != null) engine.end(m, Set.of()); plugin.message(p, "Stopped " + a.name); return; }
         if (action.equals("start")) {
             Match m = engine.matches.get(a.id);
-            if (m == null || a.solo() || m.phase == Match.Phase.RUNNING || m.phase == Match.Phase.ENDING || engine.players(m).size() < a.minPlayers) throw new IllegalArgumentException("A waiting multiplayer match with enough players is required.");
-            engine.start(m); return;
+            if (m == null || !engine.start(m)) throw new IllegalArgumentException("A waiting multiplayer match with enough players is required.");
+            return;
         }
         if (action.equals("score")) {
             if (a.mode != Arena.Mode.CUSTOM) throw new IllegalArgumentException("Manual scoring is available for CUSTOM games.");

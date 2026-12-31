@@ -29,7 +29,19 @@ final class GameEngine {
     File recovery(UUID id) { return store.file("recovery/" + id + ".yml"); }
     Session session(Player p) { return sessions.get(p.getUniqueId()); }
     Match match(Arena a) { return matches.computeIfAbsent(a.id, ignored -> new Match(a)); }
-    boolean running(Session s) { return s != null && !s.restoring && (s.arena.solo() || match(s.arena).phase == Match.Phase.RUNNING); }
+    private boolean ready(Session s) {
+        return s != null && sessions.get(s.player) == s && !s.restoring && !s.preparing && !internalTeleport.contains(s.player);
+    }
+    boolean inLobby(Session s) {
+        if (!ready(s) || s.spectator || s.arena.solo()) return false;
+        Match m = matches.get(s.arena.id);
+        return m != null && m.inLobby();
+    }
+    boolean running(Session s) {
+        if (!ready(s)) return false;
+        Match m = matches.get(s.arena.id);
+        return m != null && (s.arena.solo() ? !m.transitioning() : m.phase == Match.Phase.RUNNING);
+    }
     boolean active(Session s) { return running(s) && !s.spectator && !s.eliminated; }
     boolean teleport(Player p, Location l) {
         if (l == null || l.getWorld() == null) return false;
@@ -52,10 +64,9 @@ final class GameEngine {
         if (p.isDead() || p.isInsideVehicle() || !p.getPassengers().isEmpty()) { plugin.error(p, "Respawn and leave your vehicle before joining."); return; }
         if (!a.enabled || !a.problems().isEmpty()) { plugin.error(p, "This arena is unavailable or needs setup."); return; }
         Match current = matches.get(a.id);
-        if (current != null && current.phase == Match.Phase.ENDING) { plugin.error(p, "This match is ending. Please try again."); return; }
+        if (current != null && current.transitioning()) { plugin.error(p, "This match is starting or ending. Please try again."); return; }
         if (journals.containsKey(a.id) && journals.get(a.id).pending() && !matches.containsKey(a.id)) { plugin.error(p, "Arena rollback is pending. Ask an administrator to load its world and recover it."); return; }
-        Match existing = matches.get(a.id);
-        if (!spectate && existing != null && (players(existing).size() >= a.maxPlayers || !a.solo() && existing.phase == Match.Phase.RUNNING && !a.lateJoin)) { plugin.error(p, "This match is full or already running."); return; }
+        if (!spectate && current != null && (players(current).size() >= a.maxPlayers || !a.solo() && current.phase == Match.Phase.RUNNING && !a.lateJoin)) { plugin.error(p, "This match is full or already running."); return; }
         if (spectate && a.solo()) { plugin.error(p, "This arena does not support spectators."); return; }
         if (!closeForEntry(p, a, spectate)) {
             Match unused = matches.get(a.id);
@@ -93,6 +104,7 @@ final class GameEngine {
         // Other players can take the last slot, start the game or end it inside the callback.
         Match current = matches.get(a.id);
         if (!a.enabled || store.arenas.get(a.id) != definition || before != null && before != current
+            || current != null && current.transitioning()
             || !spectate && current != null && (players(current).size() >= a.maxPlayers
                 || !a.solo() && current.phase == Match.Phase.RUNNING && !a.lateJoin)) {
             plugin.error(p, "The match changed while joining. Please try again.");
@@ -147,13 +159,16 @@ final class GameEngine {
             if (arrived) {
                 prepare(p, s, s.spectator);
                 if (session(p) != s || s.restoring) return false;
-                if (active(s)) p.showTitle(Title.title(Component.text(s.arena.name, NamedTextColor.AQUA), Component.text("Good luck!", NamedTextColor.GRAY)));
+                if (active(s)) showStart(p, s.arena);
                 return true;
             }
             plugin.error(p, "Entry teleport failed. Restoring your state.");
         } catch (RuntimeException e) { plugin.failure(p, "Could not prepare you for the game", e); }
         if (session(p) == s && !s.restoring) leave(p);
         return false;
+    }
+    private void showStart(Player p, Arena arena) {
+        p.showTitle(Title.title(Component.text(arena.name, NamedTextColor.AQUA), Component.text("Good luck!", NamedTextColor.GRAY)));
     }
     void leave(Player p) {
         Session s = session(p); if (s == null) { recover(p); return; }
@@ -280,9 +295,9 @@ final class GameEngine {
             else restore(p, null);
         }
         for (Match m : List.copyOf(matches.values())) {
-            if (m.arena.solo()) continue;
-            int count = players(m).size();
-            if (m.phase != Match.Phase.RUNNING) {
+            if (m.arena.solo() || m.transitioning() || matches.get(m.arena.id) != m) continue;
+            if (m.inLobby()) {
+                int count = players(m).size();
                 if (count < m.arena.minPlayers) { m.phase = Match.Phase.WAITING; action(m, "Waiting · " + count + "/" + m.arena.minPlayers + " players"); continue; }
                 if (m.phase == Match.Phase.WAITING) { m.phase = Match.Phase.COUNTDOWN; m.remaining = m.arena.countdown; }
                 if (m.remaining-- <= 0) start(m); else action(m, "Starting in " + (m.remaining + 1) + "s");
@@ -317,27 +332,43 @@ final class GameEngine {
             moves--;
         }
     }
-    void start(Match m) {
-        m.phase = Match.Phase.RUNNING; m.remaining = m.arena.duration;
-        spawnPlayers(m);
-        // A failed start teleport is not an elimination. Only an actual contest can award a win.
-        if (m.arena.elimination()
-            && matches.get(m.arena.id) == m && players(m).size() < 2) end(m, Set.of());
-    }
-    private void spawnPlayers(Match m) {
-        List<Session> active = players(m);
-        boolean balancedTeams = m.arena.teams && m.arena.mode != Arena.Mode.INFECTION;
-        if (balancedTeams) balanceTeams(active);
-        startParticipants(m, active);
-        // A blocked start teleport can still remove the only opponent.
-        if (balancedTeams && players(m).stream().map(s -> s.team).distinct().count() < 2) end(m, Set.of());
-    }
-    private void startParticipants(Match m, List<Session> active) {
-        if (m.arena.mode == Arena.Mode.INFECTION) { active.forEach(s -> s.team = "blue"); if (!active.isEmpty()) active.getFirst().team = "red"; }
-        for (Session s : active) { s.started = System.currentTimeMillis(); Player p = Bukkit.getPlayer(s.player); if (p != null) startPlayer(p, s); }
-        // Start teleports can fail. Never grant a role or a forfeit win to a player who didn't start.
-        if (m.arena.mode == Arena.Mode.JUGGERNAUT) ensureJuggernaut(m, players(m));
-        if (m.arena.mode == Arena.Mode.INFECTION && (active.isEmpty() || active.getFirst().restoring || players(m).size() < 2)) end(m, Set.of());
+    boolean start(Match m) {
+        if (matches.get(m.arena.id) != m || m.arena.solo() || !m.inLobby()) return false;
+        List<Session> entrants = players(m);
+        if (entrants.size() < m.arena.minPlayers || !entrants.stream().allMatch(this::ready)) return false;
+        // Teleport and equipment listeners can synchronously stop the round or remove opponents.
+        m.phase = Match.Phase.STARTING;
+        try {
+            if (m.arena.mode == Arena.Mode.INFECTION) {
+                entrants.forEach(s -> s.team = "blue");
+                entrants.getFirst().team = "red";
+            } else if (m.arena.teams) balanceTeams(entrants);
+            for (Session s : entrants) {
+                if (matches.get(m.arena.id) != m) return true;
+                Player p = Bukkit.getPlayer(s.player);
+                if (p != null) startPlayer(p, s);
+                else { m.players.remove(s.player); sessions.remove(s.player, s); } // Recover from the journal on login.
+            }
+            if (matches.get(m.arena.id) != m) return true;
+            List<Session> participants = players(m);
+            if (participants.size() < m.arena.minPlayers
+                || m.arena.teams && participants.stream().map(s -> s.team).distinct().count() < 2) {
+                end(m, Set.of());
+                return true;
+            }
+            long started = System.currentTimeMillis();
+            participants.forEach(s -> s.started = started);
+            m.remaining = m.arena.duration;
+            m.phase = Match.Phase.RUNNING;
+            if (m.arena.mode == Arena.Mode.JUGGERNAUT) ensureJuggernaut(m, participants);
+            for (Session s : participants) {
+                Player p = Bukkit.getPlayer(s.player);
+                if (p != null && active(s)) showStart(p, m.arena);
+            }
+            return true;
+        } finally {
+            if (m.phase == Match.Phase.STARTING) end(m, Set.of());
+        }
     }
     private void ensureJuggernaut(Match m, List<Session> active) {
         if (active.size() < 2 || active.stream().anyMatch(s -> s.player.equals(m.juggernaut))) return;

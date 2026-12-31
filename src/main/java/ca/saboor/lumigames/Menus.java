@@ -112,12 +112,12 @@ final class Menus {
     void playing(Player p, Session s) {
         List<Button> buttons = new ArrayList<>();
         if (!s.spectator) buttons.add(button("ender_pearl", "Return to checkpoint", "Return to your last checkpoint or the start", () -> plugin.engine.revert(p)));
-        if (s.arena.teams && !plugin.engine.running(s) && !s.spectator) {
+        if (s.arena.teams && plugin.engine.inLobby(s)) {
             buttons.add(button("red_wool", "Red team", "Choose a balanced team", () -> plugin.commands.team(p, "red")));
             buttons.add(button("blue_wool", "Blue team", "Choose a balanced team", () -> plugin.commands.team(p, "blue")));
         }
         if (s.arena.mode == Arena.Mode.SOLO && !s.restoring) buttons.add(button("clock", "Restart course", "Clear saved checkpoint and restart the timer", () -> confirm(p, "Restart course?", "Clear this course's saved progress and start again?", () -> command(p, "restart"), () -> home(p, 0))));
-        if (!plugin.engine.running(s) && !s.spectator) buttons.add(button("chest", "Choose loadout", "Select a kit before the match starts", () -> loadouts(p)));
+        if (plugin.engine.inLobby(s)) buttons.add(button("chest", "Choose loadout", "Select a kit before the match starts", () -> loadouts(p)));
         if (s.arena.mode == Arena.Mode.TREASURE) buttons.add(button("compass", "Treasure hint", "Distance to the nearest undiscovered treasure", () -> plugin.commands.hint(p)));
         buttons.add(button("book", "Statistics", "View your results", () -> stats(p, fresh(s.arena.id))));
         buttons.add(leaderboardButton(p, s.arena));

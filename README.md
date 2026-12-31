@@ -29,7 +29,7 @@ No arena is enabled automatically. Administrators define boundaries, spawns, obj
 | `TREASURE` | Right-click distinct configured treasure blocks. Find the target count, or all configured treasures if fewer. `/lg hint` gives distance to the nearest remaining treasure. |
 | `CUSTOM` | Award points through admin commands or once-per-session score signs. Supports teams. |
 
-Multiplayer games require at least two players. Countdown cancels when too few participants remain; spectators never count. Active elimination games resolve when opponents leave. Score ties and unfinished races time out without a winner. Infection awards surviving blue players when time expires.
+Multiplayer games require at least two players. Dropping below the configured minimum resets the countdown immediately, even if a replacement joins before the next tick. Spectators never count. Scoring opens only after the starting teleports and loadouts finish. If too few participants reach spawn or a team has no players, the round ends without a winner. Active elimination games resolve when opponents leave, including in the final second. Score ties and unfinished races time out without a winner. Infection awards surviving blue players when time expires.
 
 ## Migrate from Minigames
 
