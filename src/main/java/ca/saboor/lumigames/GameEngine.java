@@ -170,7 +170,13 @@ final class GameEngine {
             }
             s.restoring = true; s.carryingFlag = false;
             Match m = matches.get(s.arena.id);
-            if (m != null) { m.players.remove(s.player); if (m.players.isEmpty()) cleanup(m); }
+            if (m != null) {
+                m.players.remove(s.player);
+                if (m.players.isEmpty()) cleanup(m);
+                // A replacement can arrive before the next one-second tick.
+                else if (m.phase == Match.Phase.COUNTDOWN && players(m).size() < m.arena.minPlayers)
+                    m.phase = Match.Phase.WAITING;
+            }
         }
         if (s.preparing) return; // Finish equipping before writing the original inventory back.
         restore(p, s);
@@ -315,7 +321,7 @@ final class GameEngine {
         m.phase = Match.Phase.RUNNING; m.remaining = m.arena.duration;
         spawnPlayers(m);
         // A failed start teleport is not an elimination. Only an actual contest can award a win.
-        if ((m.arena.mode == Arena.Mode.LIVES || m.arena.mode == Arena.Mode.SPLEEF)
+        if (m.arena.elimination()
             && matches.get(m.arena.id) == m && players(m).size() < 2) end(m, Set.of());
     }
     private void spawnPlayers(Match m) {
@@ -445,6 +451,11 @@ final class GameEngine {
         } finally { m.phase = Match.Phase.WAITING; }
     }
     void timeout(Match m) {
+        // A departure since the last tick may already have decided the round.
+        if (m.arena.elimination() || m.arena.mode == Arena.Mode.INFECTION) {
+            checkWinner(m);
+            if (matches.get(m.arena.id) != m) return;
+        }
         List<Session> active = players(m);
         if (m.arena.mode == Arena.Mode.INFECTION) { end(m, teamWinners(m, "blue")); return; }
         if (m.arena.mode == Arena.Mode.RACE) { end(m, Set.of()); return; }
@@ -465,7 +476,7 @@ final class GameEngine {
             else if (active.stream().noneMatch(s -> s.team.equals("red"))) end(m, teamWinners(m, "blue"));
             return;
         }
-        if (m.arena.mode == Arena.Mode.LIVES || m.arena.mode == Arena.Mode.SPLEEF) {
+        if (m.arena.elimination()) {
             Set<String> teams = new HashSet<>(); active.forEach(s -> teams.add(s.team));
             if (m.arena.teams && teams.size() == 1) end(m, teamWinners(m, active.getFirst().team));
             else if (!m.arena.teams && active.size() == 1) end(m, Set.of(active.getFirst().player));
@@ -498,7 +509,7 @@ final class GameEngine {
         }
         if (victim.restoring) return;
         if (victim.arena.mode == Arena.Mode.INFECTION) victim.team = "red";
-        if (victim.arena.mode == Arena.Mode.LIVES || victim.arena.mode == Arena.Mode.SPLEEF) {
+        if (victim.arena.elimination()) {
             if (--victim.lives <= 0) { victim.eliminated = true; victim.spectator = true; }
         }
         checkWinner(match(victim.arena));

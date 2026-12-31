@@ -35,7 +35,8 @@ final class Arena {
     String timeLimitLabel() { return timed() ? duration + "s time limit" : "No time limit"; }
     boolean solo() { return mode == Mode.SOLO || mode == Mode.TREASURE; }
     boolean requiresTeams() { return mode == Mode.CTF || mode == Mode.INFECTION; }
-    boolean allowsLateJoin() { return mode != Mode.RACE && mode != Mode.LIVES && mode != Mode.SPLEEF && mode != Mode.INFECTION; }
+    boolean elimination() { return mode == Mode.LIVES || mode == Mode.SPLEEF; }
+    boolean allowsLateJoin() { return mode != Mode.RACE && !elimination() && mode != Mode.INFECTION; }
     boolean inside(Location l) {
         if (corner1 == null || corner2 == null || l.getWorld() == null || !l.getWorld().equals(corner1.getWorld())) return false;
         return l.getX() >= Math.min(corner1.getBlockX(), corner2.getBlockX()) && l.getX() < Math.max(corner1.getBlockX(), corner2.getBlockX()) + 1

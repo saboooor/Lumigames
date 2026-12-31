@@ -60,7 +60,7 @@ final class GameListener implements Listener {
         }
         if (s.restoring) { e.setTo(e.getFrom()); return; }
         if (!s.arena.inside(e.getTo())) {
-            if (engine.active(s) && (s.arena.mode == Arena.Mode.SPLEEF || s.arena.mode == Arena.Mode.LIVES)) {
+            if (engine.active(s) && s.arena.elimination()) {
                 e.setTo(e.getFrom()); p.setHealth(0);
             } else { Location target = s.spectator ? (s.arena.spectator == null ? s.arena.start : s.arena.spectator) : engine.spawn(s); e.setTo(target); p.setFallDistance(0); }
             return;
