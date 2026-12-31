@@ -54,7 +54,7 @@ final class GameEngine {
             internalTeleport.remove(id);
             // PlayerTeleportEvent runs before the server applies the destination. A nested
             // return would be overwritten by the outer teleport after deleting the backup.
-            if (inGame && game.restoring && session(p) == game) leave(p);
+            if (inGame && game.restoring) leave(p, game);
         }
     }
     void journal(Session s) throws IOException {
@@ -138,7 +138,7 @@ final class GameEngine {
         finally {
             s.preparing = false;
             // A game mode or effect callback may have requested a leave during equipment changes.
-            if (s.restoring && session(p) == s) leave(p);
+            if (s.restoring) leave(p, s);
         }
     }
     private void equip(Player p, Session s, boolean spectator) {
@@ -172,14 +172,20 @@ final class GameEngine {
             }
             plugin.error(p, "Entry teleport failed. Restoring your state.");
         } catch (RuntimeException e) { plugin.failure(p, "Could not prepare you for the game", e); }
-        if (session(p) == s && !s.restoring) leave(p);
+        if (!s.restoring) leave(p, s);
         return false;
     }
     private void showStart(Player p, Arena arena) {
         p.showTitle(Title.title(Component.text(arena.name, NamedTextColor.AQUA), Component.text("Good luck!", NamedTextColor.GRAY)));
     }
     void leave(Player p) {
-        Session s = session(p); if (s == null) { recover(p); return; }
+        Session s = session(p);
+        if (s == null) recover(p);
+        else leave(p, s);
+    }
+    private void leave(Player p, Session s) {
+        // Scheduled work and message callbacks can outlive the session they refer to.
+        if (session(p) != s) return;
         if (!s.restoring) {
             // A fresh attempt may have ignored an expired save and left before reaching a new checkpoint.
             if (s.arena.mode == Arena.Mode.SOLO
@@ -280,7 +286,7 @@ final class GameEngine {
         noRecoveryFile.remove(p.getUniqueId());
         Session game = session(p);
         if (game == null) restore(p, null);
-        else if (game.restoring) leave(p);
+        else if (game.restoring) leave(p, game);
     }
     boolean pending(Player p) {
         UUID id = p.getUniqueId();
@@ -314,8 +320,13 @@ final class GameEngine {
     List<Session> players(Match m) {
         return m.players.stream().map(sessions::get).filter(Objects::nonNull).filter(s -> !s.spectator && !s.eliminated && !s.restoring).toList();
     }
+    private List<Session> roster(Match m) {
+        return m.players.stream().map(sessions::get).filter(Objects::nonNull).toList();
+    }
     void tick() {
-        for (UUID id : List.copyOf(loginRetries.keySet())) {
+        for (var retry : Map.copyOf(loginRetries).entrySet()) {
+            UUID id = retry.getKey();
+            if (loginRetries.get(id) != retry.getValue()) continue;
             Player p = Bukkit.getPlayer(id);
             if (p == null || sessions.containsKey(id)) loginRetries.remove(id);
             else restore(p, null);
@@ -330,14 +341,14 @@ final class GameEngine {
             } else {
                 if (m.arena.timed() && --m.remaining <= 0) { timeout(m); continue; }
                 checkWinner(m);
-                if (matches.containsKey(m.arena.id)) action(m, (m.arena.timed() ? "Time · " + m.remaining + "s" : "No time limit") + "  |  " + players(m).size() + " players" + (m.arena.teams ? "  |  Red " + m.redScore + " : " + m.blueScore + " Blue" : ""));
+                if (matches.get(m.arena.id) == m) action(m, (m.arena.timed() ? "Time · " + m.remaining + "s" : "No time limit") + "  |  " + players(m).size() + " players" + (m.arena.teams ? "  |  Red " + m.redScore + " : " + m.blueScore + " Blue" : ""));
             }
         }
         for (Session s : List.copyOf(sessions.values())) {
             Player p = Bukkit.getPlayer(s.player); if (p == null) continue;
-            if (s.restoring) { leave(p); continue; }
+            if (s.restoring) { leave(p, s); continue; }
             if (s.arena.solo() && active(s)) {
-                if (s.arena.expired(s.elapsed())) { plugin.message(p, "Time is up."); leave(p); }
+                if (s.arena.expired(s.elapsed())) { plugin.message(p, "Time is up."); leave(p, s); }
                 else p.sendActionBar(Component.text(s.arena.name + " · " + s.elapsed() / 1000 + "s" + (s.checkpoint == null ? "" : " · Checkpoint " + s.checkpoint), NamedTextColor.AQUA));
             }
         }
@@ -409,7 +420,14 @@ final class GameEngine {
         plugin.message(p, "You are the Juggernaut. Defeat other players to score.");
     }
     void action(Match m, String message) {
-        for (UUID id : m.players) { Player p = Bukkit.getPlayer(id); if (p != null) p.sendActionBar(Component.text(message, NamedTextColor.AQUA)); }
+        Match.Phase phase = m.phase;
+        Component status = Component.text(message, NamedTextColor.AQUA);
+        for (Session s : roster(m)) {
+            if (m.phase != phase || matches.get(m.arena.id) != m) break;
+            if (sessions.get(s.player) != s || s.restoring) continue;
+            Player p = Bukkit.getPlayer(s.player);
+            if (p != null) p.sendActionBar(status);
+        }
     }
     void checkpoint(Player p, String id) { checkpoint(p, id, null); }
     void checkpoint(Player p, String id, Location plateSpawn) {
@@ -460,7 +478,7 @@ final class GameEngine {
         if (s.arena.solo()) win(s); else end(match(s.arena), Set.of(s.player));
     }
     void win(Session s) {
-        Player p = Bukkit.getPlayer(s.player); if (p == null) return;
+        Player p = Bukkit.getPlayer(s.player); if (p == null || session(p) != s || s.restoring) return;
         long elapsed = s.elapsed();
         if (s.arena.solo() && s.arena.expired(elapsed)) plugin.message(p, "Time is up.");
         else {
@@ -468,7 +486,7 @@ final class GameEngine {
             pendingWins.put(s.player, new PendingWin(s.arena, store.arenas.get(s.arena.id), s.sessionId,
                 elapsed, List.copyOf(s.arena.rewards)));
         }
-        leave(p);
+        leave(p, s);
     }
     private void completeWin(Player p, RecoveryJournal saved) {
         UUID id = p.getUniqueId();
@@ -503,11 +521,10 @@ final class GameEngine {
         if (matches.get(m.arena.id) != m || m.phase == Match.Phase.ENDING) return;
         m.phase = Match.Phase.ENDING;
         try {
-            List<Session> all = m.players.stream().map(sessions::get).filter(Objects::nonNull).toList();
-            for (Session s : all) {
+            for (Session s : roster(m)) {
                 // A synchronous reward or teleport callback may have already moved this player.
                 Player p = Bukkit.getPlayer(s.player); if (p == null || session(p) != s) continue;
-                if (winners.contains(s.player)) win(s); else { plugin.message(p, "Match ended."); leave(p); }
+                if (winners.contains(s.player)) win(s); else { plugin.message(p, "Match ended."); leave(p, s); }
             }
             cleanup(m);
         } finally { m.phase = Match.Phase.WAITING; }

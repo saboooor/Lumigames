@@ -1,0 +1,101 @@
+package ca.saboor.lumigames;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import net.kyori.adventure.text.Component;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ScheduledWorkTest extends GameEngineFixture {
+    private void blockReturn(Player p) {
+        engine.join(p, arena, false);
+        when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
+        engine.leave(p);
+        assertTrue(engine.session(p).restoring);
+    }
+
+    @Test void oneRetryCannotMakeTheTickEndAnotherPlayersReplacementSession() {
+        blockReturn(player());
+        blockReturn(player());
+        List<Session> pending = List.copyOf(engine.sessions.values());
+        Player first = Bukkit.getPlayer(pending.getFirst().player);
+        Player second = Bukkit.getPlayer(pending.getLast().player);
+        when(second.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(true);
+        when(first.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenAnswer(call -> {
+            engine.recover(second);
+            engine.join(second, arena, false);
+            assertTrue(engine.active(engine.session(second)));
+            return true;
+        });
+        engine.tick();
+        assertTrue(engine.active(engine.session(second)));
+        assertNotSame(pending.getLast(), engine.session(second));
+        verify(second).saveData();
+        assertTrue(engine.recovery(second.getUniqueId()).isFile());
+    }
+
+    @Test void aCancelledLoginRetryDoesNotRunOnANewConnectionLaterInTheSameTick() {
+        Player first = player(), second = player(), reconnected = player();
+        var disconnected = new AtomicReference<Player>();
+        for (Player p : List.of(first, second)) {
+            blockReturn(p);
+            engine.disconnect(p);
+            engine.recover(p);
+            assertTrue(engine.pending(p));
+            assertNull(engine.session(p));
+            Player other = p == first ? second : first;
+            when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenAnswer(call -> {
+                if (!disconnected.compareAndSet(null, other)) return false;
+                engine.disconnect(other);
+                var id = other.getUniqueId();
+                when(reconnected.getUniqueId()).thenReturn(id);
+                bukkit.when(() -> Bukkit.getPlayer(id)).thenReturn(reconnected);
+                return true;
+            });
+        }
+        engine.tick();
+        assertNotNull(disconnected.get());
+        verify(reconnected, never()).saveData();
+        assertTrue(engine.pending(reconnected));
+        engine.recover(reconnected);
+        verify(reconnected).saveData();
+        assertFalse(engine.pending(reconnected));
+    }
+
+    @Test void aDepartureDuringTheCountdownMessageDoesNotAbortTheScheduledTick() {
+        arena.mode = Arena.Mode.KILLS;
+        arena.minPlayers = 2;
+        arena.lobby = arena.start;
+        Player first = player(), leaving = player(), observer = player();
+        engine.join(first, arena, false);
+        engine.join(leaving, arena, false);
+        engine.join(observer, arena, true);
+        doAnswer(call -> { engine.leave(leaving); return null; }).when(first).sendActionBar(any(Component.class));
+        engine.tick();
+        assertEquals(Match.Phase.WAITING, engine.matches.get(arena.id).phase);
+        verify(leaving, never()).sendActionBar(any(Component.class));
+        verify(observer, never()).sendActionBar(any(Component.class));
+        assertFalse(engine.pending(leaving));
+    }
+
+    @Test void soloTimeoutMessageCannotMakeTheTickCloseANewAttempt() {
+        Player p = player();
+        engine.join(p, arena, false);
+        Session expired = engine.session(p);
+        expired.previousElapsed = arena.duration * 1000L;
+        doAnswer(call -> {
+            engine.leave(p);
+            engine.join(p, arena, false);
+            return null;
+        }).when(plugin).message(p, "Time is up.");
+        engine.tick();
+        assertNotSame(expired, engine.session(p));
+        assertTrue(engine.active(engine.session(p)));
+        verify(p).saveData();
+    }
+}
