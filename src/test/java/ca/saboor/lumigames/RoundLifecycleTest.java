@@ -3,6 +3,7 @@ package ca.saboor.lumigames;
 import java.util.List;
 import java.util.Set;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
@@ -26,6 +27,32 @@ class RoundLifecycleTest extends GameEngineFixture {
     private Match join(Player... participants) {
         for (Player p : participants) engine.join(p, arena, false);
         return engine.matches.get(arena.id);
+    }
+
+    @ParameterizedTest @EnumSource(value = GameMode.class, names = {"SURVIVAL", "SPECTATOR", "ADVENTURE"})
+    void refusedEntryModeRestoresTheOriginalStateAndDoesNotConsumeASlot(GameMode required) {
+        Player p = player();
+        p.setGameMode(GameMode.CREATIVE);
+        arena.breakBlocks = required == GameMode.SURVIVAL;
+        doNothing().when(p).setGameMode(required);
+        engine.join(p, arena, required == GameMode.SPECTATOR);
+        assertFalse(engine.pending(p));
+        assertTrue(engine.matches.isEmpty());
+        assertEquals(GameMode.CREATIVE, p.getGameMode());
+        assertEquals(0, store.stat(p.getUniqueId(), arena.id, "plays"));
+        verify(p).saveData();
+    }
+
+    @Test void failedLobbyKitChangeRestoresThePlayerInsteadOfLeavingAPartialLoadout() {
+        Player p = player();
+        join(p);
+        var inventory = p.getInventory();
+        doThrow(new IllegalStateException("kit unavailable")).when(inventory).clear();
+        new GameCommands(plugin).loadout(p, "default");
+        assertFalse(engine.pending(p));
+        assertTrue(engine.matches.isEmpty());
+        verify(p).saveData();
+        verify(plugin, never()).message(eq(p), contains("Selected loadout"));
     }
 
     @Test void aLobbyTeleportCannotStartAMatchBeforeThePlayerHasJoined() throws Exception {

@@ -12,6 +12,7 @@ import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Logger;
 import static org.mockito.Mockito.*;
 
@@ -43,7 +44,10 @@ abstract class GameEngineFixture {
         when(p.getUniqueId()).thenReturn(id); when(p.getName()).thenReturn("Player");
         when(p.hasPermission(anyString())).thenReturn(true); when(p.isOnline()).thenReturn(true);
         when(p.getLocation()).thenReturn(new Location(world, 50, 70, 50)); when(p.getWorld()).thenReturn(world);
-        when(p.getGameMode()).thenReturn(GameMode.SURVIVAL); when(p.getHealth()).thenReturn(16.0);
+        var mode = new AtomicReference<>(GameMode.SURVIVAL);
+        when(p.getGameMode()).thenAnswer(call -> mode.get());
+        doAnswer(call -> { mode.set(call.getArgument(0)); return null; }).when(p).setGameMode(any(GameMode.class));
+        when(p.getHealth()).thenReturn(16.0);
         when(p.getFoodLevel()).thenReturn(17); when(p.getSaturation()).thenReturn(4f);
         when(p.getFlySpeed()).thenReturn(.1f); when(p.getWalkSpeed()).thenReturn(.2f);
         when(p.getRemainingAir()).thenReturn(300); when(p.getActivePotionEffects()).thenReturn(List.of());

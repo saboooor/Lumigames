@@ -25,3 +25,5 @@ Use a disposable Paper 1.21.10+ server, compatible Java clients and two accounts
 16. On a disposable server, cancel one return game mode change. Confirm the backup remains, then allow the retry and verify the original mode, equipment and level. Repeat with a blocked return and a copy of the player's backup. Correct the saved level while the return is blocked. Confirm the next successful recovery uses the corrected value, removes the file and pays any earned reward exactly once.
 
 17. Have a test teleport listener run `/lg leave` for the player when they teleport into a course. Repeat while reverting or restarting. Verify that the player ends up outside at the original location with their saved equipment. Cancel the first return teleport and check that recovery stays pending until the next successful attempt.
+
+18. Block Adventure mode when a Creative player joins a course. Check that the player returns with their original location, inventory and game mode and no play is recorded. Repeat with Spectator mode on a spectator join and Survival mode in a building arena. Allow the change and check that the next join succeeds.

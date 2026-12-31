@@ -5,6 +5,7 @@ import org.bukkit.*;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
@@ -49,6 +50,18 @@ class EntryRecoveryTest {
     }
 
     @AfterEach void stop() { MockBukkit.unmock(); }
+
+    @Test void cancellingTheRequiredModeCannotLeaveACreativePlayerInTheCourse() {
+        player.setGameMode(GameMode.CREATIVE);
+        server.getPluginManager().registerEvents(new Listener() {
+            @EventHandler public void cancelAdventure(PlayerGameModeChangeEvent event) {
+                if (event.getNewGameMode() == GameMode.ADVENTURE) event.setCancelled(true);
+            }
+        }, plugin);
+        assertTrue(player.performCommand("lg join course"));
+        assertEquals(GameMode.CREATIVE, player.getGameMode());
+        assertRestored();
+    }
 
     @ParameterizedTest @ValueSource(strings = {"join course", "revert", "restart", "admin set-checkpoint course Runner one teleport"})
     void leaveDuringTeleportRestoresAfterTheDestinationIsApplied(String command) {

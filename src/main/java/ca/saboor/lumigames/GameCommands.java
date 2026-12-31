@@ -124,7 +124,8 @@ final class GameCommands implements CommandExecutor, TabCompleter {
         Session s = engine.session(p);
         if (!engine.inLobby(s)) throw new IllegalArgumentException("Choose a loadout while waiting in the lobby.");
         if (!kit.equals("default") && !s.arena.kits.containsKey(kit)) throw new IllegalArgumentException("Unknown loadout.");
-        s.kit = kit; engine.prepare(p, s, false); plugin.message(p, "Selected loadout: " + kit);
+        s.kit = kit;
+        if (engine.prepare(p, s)) plugin.message(p, "Selected loadout: " + kit);
     }
     void hint(Player p) {
         Session s = engine.session(p);

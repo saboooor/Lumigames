@@ -130,30 +130,40 @@ final class GameEngine {
         if (s.arena.teams) return (s.team.equals("red") ? s.arena.redSpawn : s.arena.blueSpawn).clone();
         return s.arena.start.clone();
     }
-    void prepare(Player p, Session s, boolean spectator) {
-        if (s.preparing || s.restoring || session(p) != s) return;
+    boolean prepare(Player p, Session s) {
+        if (s.preparing || s.restoring || session(p) != s) return false;
         s.preparing = true;
-        try { equip(p, s, spectator); }
-        finally {
+        boolean equipped = false;
+        try {
+            equipped = equip(p, s);
+            if (!equipped && !s.restoring) plugin.error(p, "The required game mode was blocked. Restoring your state.");
+        } catch (RuntimeException e) {
+            plugin.failure(p, "Could not prepare you for the game", e);
+        } finally {
             s.preparing = false;
             // A game mode or effect callback may have requested a leave during equipment changes.
-            if (s.restoring) leave(p, s);
+            if (!equipped || s.restoring) leave(p, s);
         }
+        return equipped && !s.restoring && session(p) == s;
     }
-    private void equip(Player p, Session s, boolean spectator) {
+    private boolean equip(Player p, Session s) {
+        GameMode mode = s.spectator ? GameMode.SPECTATOR
+            : s.arena.breakBlocks || s.arena.placeBlocks ? GameMode.SURVIVAL : GameMode.ADVENTURE;
         p.getInventory().clear(); p.getActivePotionEffects().forEach(e -> p.removePotionEffect(e.getType()));
-        p.setGameMode(spectator ? GameMode.SPECTATOR : GameMode.ADVENTURE);
-        p.setAllowFlight(spectator || s.arena.flight); p.setFlying(spectator); p.setFireTicks(0); p.setFallDistance(0);
+        if (s.restoring) return false;
+        p.setGameMode(mode);
+        if (s.restoring || p.getGameMode() != mode) return false;
+        p.setAllowFlight(s.spectator || s.arena.flight); p.setFlying(s.spectator); p.setFireTicks(0); p.setFallDistance(0);
         p.setHealth(Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue()); p.setAbsorptionAmount(0);
         p.setNoDamageTicks(20); p.setFoodLevel(20); p.setSaturation(20); p.setExhaustion(0); p.setTotalExperience(0); p.setLevel(0); p.setExp(0);
-        if (!spectator) {
-            if (s.arena.breakBlocks || s.arena.placeBlocks) p.setGameMode(GameMode.SURVIVAL);
+        if (!s.spectator) {
             String kit = s.arena.kits.containsKey(s.team) ? s.team : s.kit;
             p.getInventory().setContents(PlayerSnapshot.cloneItems(s.arena.kits.getOrDefault(kit, s.arena.loadout)));
             p.addPotionEffects(s.arena.kitEffects.getOrDefault(kit, List.of()));
             Match m = matches.get(s.arena.id);
             if (m != null && s.player.equals(m.juggernaut)) p.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE, effectDuration(m), 1));
         }
+        return p.getGameMode() == mode;
     }
     boolean startPlayer(Player p, Session s) {
         return !s.spectator && !s.restoring && session(p) == s && enter(p, s, spawn(s));
@@ -164,8 +174,7 @@ final class GameEngine {
             // Other plugins can synchronously end the session during a teleport.
             if (session(p) != s || s.restoring) return false;
             if (arrived) {
-                prepare(p, s, s.spectator);
-                if (session(p) != s || s.restoring) return false;
+                if (!prepare(p, s)) return false;
                 // A reserved slot counts towards capacity, but cannot earn a team win until entry succeeds.
                 if (!s.joined) {
                     s.joined = true;

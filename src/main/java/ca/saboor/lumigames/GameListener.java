@@ -162,7 +162,7 @@ final class GameListener implements Listener {
         }
         nextTick(p, () -> {
             if (s == null || s.restoring) engine.recover(p);
-            else engine.prepare(p, s, s.spectator);
+            else engine.prepare(p, s);
         });
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)

@@ -4,14 +4,32 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ScheduledWorkTest extends GameEngineFixture {
+    @Test void blockedModeOnRespawnCannotLeaveAPlayerActiveWithTheWrongAbilities() {
+        Player p = player();
+        engine.join(p, arena, false);
+        PlayerRespawnEvent respawn = mock(PlayerRespawnEvent.class);
+        when(respawn.getPlayer()).thenReturn(p);
+        new GameListener(plugin).respawn(respawn);
+        var task = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+        verify(plugin).sync(task.capture());
+        p.setGameMode(GameMode.CREATIVE);
+        doNothing().when(p).setGameMode(GameMode.ADVENTURE);
+        task.getValue().run();
+        assertFalse(engine.pending(p));
+        assertEquals(GameMode.SURVIVAL, p.getGameMode());
+        verify(p).saveData();
+    }
+
     private void blockReturn(Player p) {
         engine.join(p, arena, false);
         when(p.teleport(any(Location.class), eq(TeleportCause.PLUGIN))).thenReturn(false);
