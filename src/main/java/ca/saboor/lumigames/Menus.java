@@ -109,27 +109,41 @@ final class Menus {
             + (checkpoint == null ? "" : " · " + checkpoint)
             + "\n" + (progress.next() == null ? "Next · Finish" : "Next checkpoint · " + progress.next());
     }
+    private Runnable playAction(Player p, Session expected, Runnable action) {
+        return () -> {
+            // Commands can replace the session without opening another dialog.
+            if (plugin.engine.session(p) != expected) return;
+            if (!p.hasPermission("lumigames.play")) { plugin.error(p, "You cannot play minigames."); return; }
+            action.run();
+        };
+    }
     void playing(Player p, Session s) {
         List<Button> buttons = new ArrayList<>();
-        if (!s.spectator) buttons.add(button("ender_pearl", "Return to checkpoint", "Return to your last checkpoint or the start", () -> plugin.engine.revert(p)));
+        if (!s.spectator) buttons.add(button("ender_pearl", "Return to checkpoint", "Return to your last checkpoint or the start",
+            playAction(p, s, () -> plugin.engine.revert(p))));
         if (s.arena.teams && plugin.engine.inLobby(s)) {
-            buttons.add(button("red_wool", "Red team", "Choose a balanced team", () -> plugin.commands.team(p, "red")));
-            buttons.add(button("blue_wool", "Blue team", "Choose a balanced team", () -> plugin.commands.team(p, "blue")));
+            buttons.add(button("red_wool", "Red team", "Choose a balanced team", playAction(p, s, () -> plugin.commands.team(p, "red"))));
+            buttons.add(button("blue_wool", "Blue team", "Choose a balanced team", playAction(p, s, () -> plugin.commands.team(p, "blue"))));
         }
-        if (s.arena.mode == Arena.Mode.SOLO && !s.restoring) buttons.add(button("clock", "Restart course", "Clear saved checkpoint and restart the timer", () -> confirm(p, "Restart course?", "Clear this course's saved progress and start again?", () -> command(p, "restart"), () -> home(p, 0))));
-        if (plugin.engine.inLobby(s)) buttons.add(button("chest", "Choose loadout", "Select a kit before the match starts", () -> loadouts(p)));
-        if (s.arena.mode == Arena.Mode.TREASURE) buttons.add(button("compass", "Treasure hint", "Distance to the nearest undiscovered treasure", () -> plugin.commands.hint(p)));
+        if (s.arena.mode == Arena.Mode.SOLO && !s.restoring) buttons.add(button("clock", "Restart course", "Clear saved checkpoint and restart the timer",
+            playAction(p, s, () -> confirm(p, "Restart course?", "Clear this course's saved progress and start again?",
+                playAction(p, s, () -> command(p, "restart")), () -> home(p, 0)))));
+        if (plugin.engine.inLobby(s)) buttons.add(button("chest", "Choose loadout", "Select a kit before the match starts",
+            playAction(p, s, () -> loadouts(p, s))));
+        if (s.arena.mode == Arena.Mode.TREASURE) buttons.add(button("compass", "Treasure hint", "Distance to the nearest undiscovered treasure",
+            playAction(p, s, () -> plugin.commands.hint(p))));
         buttons.add(button("book", "Statistics", "View your results", () -> stats(p, fresh(s.arena.id))));
         buttons.add(leaderboardButton(p, s.arena));
-        buttons.add(button("oak_door", "Leave game", "Restore your inventory and return to your previous location", () -> plugin.engine.leave(p)));
+        buttons.add(button("oak_door", "Leave game", "Restore your inventory and return to your previous location", () -> plugin.engine.leave(p, s)));
         String status = s.arena.course() ? courseStatus(p, s.arena) : s.spectator ? "Spectating" : "Score: " + s.score + " · Lives: " + s.lives;
         show(p, s.arena.name, status + (s.team.isEmpty() ? "" : " · Team: " + s.team) + (s.carryingFlag ? "\nYou are carrying the enemy flag!" : ""), buttons);
     }
-    void loadouts(Player p) {
-        Session s = plugin.engine.session(p); if (s == null) return;
+    private void loadouts(Player p, Session s) {
+        if (!plugin.engine.inLobby(s)) return;
         List<Button> buttons = new ArrayList<>();
         List<String> kits = new ArrayList<>(s.arena.kits.keySet()); if (!kits.contains("default")) kits.addFirst("default");
-        for (String kit : kits) buttons.add(button("chest", kit, "Select this loadout", () -> { plugin.commands.loadout(p, kit); home(p, 0); }));
+        for (String kit : kits) buttons.add(button("chest", kit, "Select this loadout",
+            playAction(p, s, () -> { plugin.commands.loadout(p, kit); home(p, 0); })));
         show(p, "Loadouts", "Team kits named red and blue take priority over selected loadouts.", buttons);
     }
     void stats(Player p, Arena a) {

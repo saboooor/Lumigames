@@ -197,7 +197,7 @@ final class GameEngine {
         if (s == null) recover(p);
         else leave(p, s);
     }
-    private void leave(Player p, Session s) {
+    void leave(Player p, Session s) {
         // Scheduled work and message callbacks can outlive the session they refer to.
         if (session(p) != s) return;
         if (!s.restoring) {
