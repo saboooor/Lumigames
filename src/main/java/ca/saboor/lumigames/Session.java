@@ -5,15 +5,16 @@ import org.bukkit.Location;
 
 final class Session {
     final UUID player;
-    final String projectileSession = UUID.randomUUID().toString();
+    final String sessionId = UUID.randomUUID().toString();
     final Arena arena;
     final PlayerSnapshot snapshot;
+    RecoveryJournal recovery;
     long started = System.currentTimeMillis();
     long previousElapsed;
     int lives, score;
     String team = "", checkpoint, kit = "default";
     boolean spectator, eliminated, restoring, carryingFlag, pendingWin;
-    boolean preparing;
+    boolean preparing, recoveryReadFailed;
     long finishTime;
     Location returnLocation, checkpointSpawn;
     final Set<Integer> treasures = new HashSet<>();

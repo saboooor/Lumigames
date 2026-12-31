@@ -18,6 +18,8 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 final class GameListener implements Listener {
     private static final NamespacedKey PROJECTILE_SESSION = new NamespacedKey("lumigames", "session");
     static final NamespacedKey PROJECTILE_ARENA = new NamespacedKey("lumigames", "arena");
+    private record Death(Session victim, Player killer, Session attacker) {}
+    private final Map<PlayerDeathEvent, Death> deaths = new IdentityHashMap<>();
     private String finishName;
     private Material finishMaterial;
     final Lumigames plugin;
@@ -106,7 +108,7 @@ final class GameListener implements Listener {
         if (victim == null) return origin == null;
         // The shooter can leave and rejoin the same arena before the projectile lands.
         return victim.arena.id.equals(origin) && attacker != null
-            && attacker.projectileSession.equals(data.get(PROJECTILE_SESSION, PersistentDataType.STRING));
+            && attacker.sessionId.equals(data.get(PROJECTILE_SESSION, PersistentDataType.STRING));
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void damage(EntityDamageEvent e) {
@@ -125,11 +127,31 @@ final class GameListener implements Listener {
             if (victim.arena.paintball && e instanceof EntityDamageByEntityEvent hit && (hit.getDamager() instanceof Snowball || hit.getDamager() instanceof Egg)) e.setDamage(1000);
         }
     }
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void captureDeath(PlayerDeathEvent e) {
+        // A listener can restart the arena before this event finishes.
+        Player p = e.getEntity();
+        if (!engine.pending(p)) return;
+        Session victim = engine.session(p);
+        // Waiting players, spectators and pending restores need only drop protection.
+        if (!engine.active(victim)) victim = null;
+        Player killer = victim == null ? null : p.getKiller();
+        deaths.put(e, new Death(victim, killer, killer == null ? null : engine.session(killer)));
+    }
     @EventHandler(priority = EventPriority.HIGHEST)
     public void death(PlayerDeathEvent e) {
-        Player p = e.getEntity(); if (!engine.pending(p)) return;
+        if (!deaths.containsKey(e)) return;
+        // Protect temporary gear even if another listener later reverses a cancellation.
         e.getDrops().clear(); e.setDroppedExp(0); e.setKeepInventory(true); e.setKeepLevel(true);
-        engine.died(p, p.getKiller());
+    }
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void resolveDeath(PlayerDeathEvent e) {
+        // Observe the final decision, including cancellations. Either player may have rejoined.
+        Death death = deaths.remove(e);
+        if (death == null || death.victim() == null || e.isCancelled() || engine.session(e.getEntity()) != death.victim()) return;
+        Player killer = death.killer();
+        if (killer != null && engine.session(killer) != death.attacker()) killer = null;
+        engine.died(e.getEntity(), killer);
     }
     @EventHandler(priority = EventPriority.HIGHEST)
     public void respawn(PlayerRespawnEvent e) {
@@ -266,7 +288,7 @@ final class GameListener implements Listener {
         if (!(e.getEntity().getShooter() instanceof Player p) || !engine.pending(p)) return;
         Session s = engine.session(p);
         if (!engine.active(s)) { e.setCancelled(true); return; }
-        e.getEntity().getPersistentDataContainer().set(PROJECTILE_SESSION, PersistentDataType.STRING, s.projectileSession);
+        e.getEntity().getPersistentDataContainer().set(PROJECTILE_SESSION, PersistentDataType.STRING, s.sessionId);
         e.getEntity().getPersistentDataContainer().set(PROJECTILE_ARENA, org.bukkit.persistence.PersistentDataType.STRING, s.arena.id);
         if (s.arena.infiniteAmmo && (e.getEntity() instanceof Snowball || e.getEntity() instanceof Egg)) {
             Material type = e.getEntity() instanceof Snowball ? Material.SNOWBALL : Material.EGG;

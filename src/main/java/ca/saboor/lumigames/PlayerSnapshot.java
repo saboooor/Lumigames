@@ -22,14 +22,17 @@ record PlayerSnapshot(Location location, ItemStack[] contents, GameMode mode, do
     static ItemStack[] cloneItems(ItemStack[] items) {
         return Arrays.stream(items).map(i -> i == null ? null : i.clone()).toArray(ItemStack[]::new);
     }
-    void restore(Player p) {
-        p.closeInventory(); p.setGameMode(mode); p.getInventory().setContents(cloneItems(contents));
+    boolean restore(Player p) {
+        p.closeInventory(); p.setGameMode(mode);
+        if (p.getGameMode() != mode) return false;
+        p.getInventory().setContents(cloneItems(contents));
         p.getActivePotionEffects().forEach(e -> p.removePotionEffect(e.getType())); p.addPotionEffects(effects);
         p.setHealth(Math.max(0.5, Math.min(health, Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue())));
         p.setFoodLevel(food); p.setSaturation(saturation); p.setExhaustion(exhaustion);
         p.setTotalExperience(totalExp); p.setLevel(level); p.setExp(exp);
         p.setAllowFlight(flight); p.setFlying(flight && flying); p.setFlySpeed(flySpeed); p.setWalkSpeed(walkSpeed);
         p.setFireTicks(fire); p.setRemainingAir(air); p.setFallDistance(fall); p.setAbsorptionAmount(absorption);
+        return true;
     }
     void save(ConfigurationSection c) {
         c.set("location", location); c.set("inventory", Arrays.asList(contents)); c.set("mode", mode.name());
@@ -38,21 +41,53 @@ record PlayerSnapshot(Location location, ItemStack[] contents, GameMode mode, do
         c.set("fly-speed", flySpeed); c.set("walk-speed", walkSpeed); c.set("fire", fire); c.set("air", air);
         c.set("fall", fall); c.set("absorption", absorption); c.set("effects", new ArrayList<>(effects));
     }
-    static PlayerSnapshot load(ConfigurationSection c) {
-        if (!c.isList("inventory") || !c.isString("mode") || !c.isSet("health")) throw new IllegalArgumentException("Incomplete player snapshot; original file preserved.");
-        List<?> values = c.getList("inventory", List.of());
-        if (values.size() != 41) throw new IllegalArgumentException("Recovery inventory must contain all 41 slots.");
-        for (Object value : values) if (value != null && !(value instanceof ItemStack)) throw new IllegalArgumentException("Unreadable recovery item; original file preserved.");
-        ItemStack[] items = new ItemStack[41];
-        for (int i = 0; i < Math.min(items.length, values.size()); i++) if (values.get(i) instanceof ItemStack item) items[i] = item;
+    static PlayerSnapshot load(ConfigurationSection c, int inventorySize) {
+        List<?> values = c.getList("inventory");
+        if (values == null || inventorySize <= 0 || values.size() != inventorySize) throw invalid("inventory");
+        ItemStack[] items = new ItemStack[inventorySize];
+        for (int i = 0; i < values.size(); i++) {
+            Object value = values.get(i);
+            if (value != null && !(value instanceof ItemStack)) throw invalid("inventory slot " + i);
+            items[i] = (ItemStack) value;
+        }
+        List<?> storedEffects = c.getList("effects");
+        if (storedEffects == null) throw invalid("effects");
         List<PotionEffect> effects = new ArrayList<>();
-        for (Object value : c.getList("effects", List.of())) if (value instanceof PotionEffect e) effects.add(e);
-        Location l = c.getLocation("location");
-        if (l == null) throw new IllegalArgumentException("Recovery location is missing.");
-        return new PlayerSnapshot(l, items, GameMode.valueOf(c.getString("mode", "SURVIVAL")), c.getDouble("health", 20),
-            c.getInt("food", 20), (float)c.getDouble("saturation", 5), (float)c.getDouble("exhaustion"),
-            c.getInt("level"), (float)c.getDouble("exp"), c.getInt("total-exp"), c.getBoolean("flight"), c.getBoolean("flying"),
-            (float)c.getDouble("fly-speed", .1), (float)c.getDouble("walk-speed", .2), c.getInt("fire"), c.getInt("air", 300),
-            (float)c.getDouble("fall"), c.getDouble("absorption"), effects);
+        for (Object value : storedEffects) {
+            if (!(value instanceof PotionEffect effect)) throw invalid("effects");
+            effects.add(effect);
+        }
+        Location location = c.getLocation("location");
+        if (location == null) throw invalid("location");
+        location.checkFinite();
+        if (!c.isString("mode")) throw invalid("mode");
+        return new PlayerSnapshot(location, items, GameMode.valueOf(c.getString("mode")),
+            number(c, "health", 0, Double.MAX_VALUE), integer(c, "food", 0),
+            (float)number(c, "saturation", 0, Float.MAX_VALUE), (float)number(c, "exhaustion", 0, Float.MAX_VALUE),
+            integer(c, "level", 0), (float)number(c, "exp", 0, 1), integer(c, "total-exp", 0),
+            flag(c, "flight"), flag(c, "flying"), (float)number(c, "fly-speed", -1, 1),
+            (float)number(c, "walk-speed", -1, 1), integer(c, "fire", Integer.MIN_VALUE),
+            integer(c, "air", Integer.MIN_VALUE), (float)number(c, "fall", -Float.MAX_VALUE, Float.MAX_VALUE),
+            number(c, "absorption", 0, Double.MAX_VALUE), effects);
+    }
+
+    // Bukkit's typed getters silently substitute defaults for unreadable values.
+    private static double number(ConfigurationSection c, String field, double min, double max) {
+        if (!(c.get(field) instanceof Number n)) throw invalid(field);
+        double value = n.doubleValue();
+        if (!Double.isFinite(value) || value < min || value > max) throw invalid(field);
+        return value;
+    }
+    private static int integer(ConfigurationSection c, String field, int min) {
+        double value = number(c, field, min, Integer.MAX_VALUE);
+        if (value != (int)value) throw invalid(field);
+        return (int)value;
+    }
+    private static boolean flag(ConfigurationSection c, String field) {
+        if (!(c.get(field) instanceof Boolean value)) throw invalid(field);
+        return value;
+    }
+    private static IllegalArgumentException invalid(String field) {
+        return new IllegalArgumentException("Missing or invalid recovery field: " + field);
     }
 }

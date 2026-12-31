@@ -2,11 +2,9 @@ package ca.saboor.lumigames;
 
 import java.io.*;
 import java.nio.file.Files;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
-import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 import net.kyori.adventure.text.Component;
@@ -14,8 +12,9 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.title.Title;
 
 final class GameEngine {
-    private record PendingWin(Arena arena, long finishTime, List<String> rewards) {}
-    private final Map<UUID, PendingWin> disconnectedWins = new HashMap<>();
+    // Matches may use a loaded copy. Track the registered definition separately to detect replacement.
+    private record PendingWin(Arena arena, Arena definition, String sessionId, long finishTime, List<String> rewards) {}
+    private final Map<UUID, PendingWin> pendingWins = new HashMap<>();
     final Lumigames plugin;
     final Store store;
     private final Set<UUID> closingInventories = new HashSet<>();
@@ -25,14 +24,7 @@ final class GameEngine {
     final Map<String, BlockJournal> journals = new HashMap<>();
     private final Set<UUID> restoresInProgress = new HashSet<>();
     final Set<UUID> internalTeleport = new HashSet<>();
-    private record LoginRecovery(PlayerSnapshot snapshot, Location destination, BasicFileAttributes source) {
-        boolean matches(File file) throws IOException {
-            var current = Files.readAttributes(file.toPath(), BasicFileAttributes.class);
-            return Objects.equals(source.fileKey(), current.fileKey()) && source.size() == current.size()
-                && source.lastModifiedTime().equals(current.lastModifiedTime());
-        }
-    }
-    private final Map<UUID, LoginRecovery> loginRetries = new HashMap<>();
+    private final Map<UUID, RecoveryJournal> loginRetries = new HashMap<>();
     GameEngine(Lumigames plugin, Store store) { this.plugin = plugin; this.store = store; }
     File recovery(UUID id) { return store.file("recovery/" + id + ".yml"); }
     Session session(Player p) { return sessions.get(p.getUniqueId()); }
@@ -46,11 +38,9 @@ final class GameEngine {
         finally { internalTeleport.remove(p.getUniqueId()); }
     }
     void journal(Session s) throws IOException {
-        disconnectedWins.remove(s.player);
-        var yaml = new YamlConfiguration();
-        yaml.set("arena", s.arena.id); yaml.set("return", s.returnLocation); s.snapshot.save(yaml.createSection("snapshot"));
-        DataFiles.save(yaml, recovery(s.player));
         noRecoveryFile.remove(s.player);
+        s.recovery = RecoveryJournal.write(recovery(s.player), s);
+        pendingWins.remove(s.player);
     }
     void join(Player p, Arena a, boolean spectate) {
         if (closingInventories.contains(p.getUniqueId())) return;
@@ -183,71 +173,72 @@ final class GameEngine {
             if (m != null) { m.players.remove(s.player); if (m.players.isEmpty()) cleanup(m); }
         }
         if (s.preparing) return; // Finish equipping before writing the original inventory back.
-        if (p.isDead()) return; // PlayerRespawnEvent retries on the next tick.
-        if (restore(p, s.snapshot, s.returnLocation)) {
-            sessions.remove(s.player);
-            if (s.pendingWin) completeWin(p, s);
-            plugin.message(p, "You left the minigame. Your inventory and location have been restored.");
-        }
+        restore(p, s);
     }
-    boolean restore(Player p, PlayerSnapshot snapshot, Location destination) {
-        // Teleport and save callbacks can request another leave before the journal is deleted.
+    private void restore(Player p, Session game) {
         UUID id = p.getUniqueId();
-        if (!restoresInProgress.add(id)) return false;
-        try { return restoreOnce(p, snapshot, destination); }
-        finally { restoresInProgress.remove(id); }
-    }
-    private boolean restoreOnce(Player p, PlayerSnapshot snapshot, Location destination) {
-        if (p.isDead()) return false;
+        if (!restoresInProgress.add(id)) return;
+        RecoveryJournal saved;
         try {
-            if (destination == null || destination.getWorld() == null) {
-                plugin.error(p, "Your return world is unavailable. Your saved inventory is safe; recovery will retry."); return false;
+            File file = recovery(id);
+            RecoveryJournal cached = game == null ? loginRetries.get(id) : game.recovery;
+            if (Files.notExists(file.toPath())) {
+                if (game == null) {
+                    loginRetries.remove(id);
+                    pendingWins.remove(id);
+                    return;
+                }
+                // Keep the live backup durable even if a blocked return ends in a disconnect.
+                DataFiles.createContent(cached.source(), file);
             }
-            LoginRecovery login = loginRetries.get(p.getUniqueId());
-            File file = recovery(p.getUniqueId());
-            if (!teleport(p, destination)) { plugin.error(p, "Return teleport was blocked. Recovery will retry."); return false; }
-            // Teleport and save callbacks can replace the journal during a successful retry.
-            if (login != null && !login.matches(file)) return false;
-            snapshot.restore(p); p.saveData();
-            if (login != null && !login.matches(file)) return false;
-            Files.deleteIfExists(file.toPath()); return true;
-        } catch (Exception e) { plugin.failure(p, "Recovery is pending; your saved state has been kept", e); return false; }
-    }
-    private void restoreLogin(Player p) {
-        LoginRecovery saved = loginRetries.get(p.getUniqueId());
-        if (saved != null && restore(p, saved.snapshot(), saved.destination())) {
-            loginRetries.remove(p.getUniqueId(), saved);
-            plugin.message(p, "Recovered your saved state from a previous minigame.");
+            try {
+                saved = RecoveryJournal.read(file, cached, id, p.getInventory().getSize());
+            } catch (IOException | RuntimeException e) {
+                loginRetries.remove(id);
+                if (game == null || !game.recoveryReadFailed)
+                    plugin.failure(p, "Could not read your recovery file. Ask an administrator. The file has been preserved", e);
+                if (game != null) game.recoveryReadFailed = true;
+                return;
+            }
+            if (game == null) loginRetries.put(id, saved);
+            else {
+                game.recoveryReadFailed = false;
+                game.recovery = saved;
+                game.returnLocation = saved.destination();
+            }
+            if (p.isDead()) return; // PlayerRespawnEvent retries on the next tick.
+            if (saved.destination() == null || saved.destination().getWorld() == null) {
+                plugin.error(p, "Your return world is unavailable. Your saved inventory is safe; recovery will retry."); return;
+            }
+            if (!teleport(p, saved.destination())) {
+                plugin.error(p, "Return teleport was blocked. Recovery will retry."); return;
+            }
+            // Teleports, inventory changes and saves can all run third-party callbacks.
+            if (!saved.matches(file)) return;
+            if (!saved.snapshot().restore(p)) {
+                plugin.error(p, "Your original game mode could not be restored. Recovery will retry."); return;
+            }
+            if (!saved.matches(file)) return;
+            p.saveData();
+            if (!saved.matches(file)) return;
+            Files.delete(file.toPath());
+        } catch (Exception e) {
+            plugin.failure(p, "Recovery is pending; your saved state has been kept", e);
+            return;
+        } finally {
+            restoresInProgress.remove(id);
         }
+        if (game != null) sessions.remove(id, game);
+        loginRetries.remove(id);
+        completeWin(p, saved);
+        plugin.message(p, game == null ? "Recovered your saved state from a previous minigame."
+            : "You left the minigame. Your inventory and location have been restored.");
     }
     void recover(Player p) {
         noRecoveryFile.remove(p.getUniqueId());
-        if (session(p) != null) { if (session(p).restoring) leave(p); return; }
-        UUID id = p.getUniqueId();
-        loginRetries.remove(id);
-        File f = recovery(id); if (!f.exists()) return;
-        try {
-            var source = Files.readAttributes(f.toPath(), BasicFileAttributes.class);
-            var yaml = DataFiles.read(f);
-            PlayerSnapshot snapshot = PlayerSnapshot.load(Objects.requireNonNull(yaml.getConfigurationSection("snapshot")));
-            PendingWin win = disconnectedWins.get(p.getUniqueId());
-            if (win != null && store.arenas.get(yaml.getString("arena")) == win.arena()) {
-                Session s = new Session(p.getUniqueId(), win.arena(), snapshot);
-                s.returnLocation = yaml.getLocation("return", snapshot.location());
-                s.restoring = true; s.pendingWin = true; s.finishTime = win.finishTime();
-                sessions.put(s.player, s);
-                leave(p);
-                return;
-            }
-            if (win != null) {
-                disconnectedWins.remove(p.getUniqueId());
-                plugin.getLogger().warning("Arena changed before recovery. Withheld pending win for " + p.getUniqueId() + " in " + win.arena().id);
-            }
-            Location destination = yaml.getLocation("return", snapshot.location());
-            // A reconnect has no live Session. Retry only a validated snapshot, without rereading YAML every tick.
-            loginRetries.put(id, new LoginRecovery(snapshot, destination, source));
-            restoreLogin(p);
-        } catch (Exception e) { plugin.failure(p, "Could not read your recovery file. Ask an administrator; it has been preserved", e); }
+        Session game = session(p);
+        if (game == null) restore(p, null);
+        else if (game.restoring) leave(p);
     }
     boolean pending(Player p) {
         UUID id = p.getUniqueId();
@@ -260,13 +251,10 @@ final class GameEngine {
         return false;
     }
     void disconnect(Player p) {
-        // Keep only the result. Reload the original inventory from the journal at login.
         Session s = session(p);
-        if (s != null && s.pendingWin)
-            disconnectedWins.putIfAbsent(s.player, new PendingWin(s.arena, s.finishTime, List.copyOf(s.arena.rewards)));
         leave(p);
         loginRetries.remove(p.getUniqueId());
-        sessions.remove(p.getUniqueId()); // The on-disk journal survives failed restores.
+        if (s != null) sessions.remove(s.player, s); // The journal survives failed restores.
         noRecoveryFile.remove(p.getUniqueId());
     }
     void cleanup(Match m) {
@@ -282,12 +270,8 @@ final class GameEngine {
     void tick() {
         for (UUID id : List.copyOf(loginRetries.keySet())) {
             Player p = Bukkit.getPlayer(id);
-            LoginRecovery saved = loginRetries.get(id);
-            if (p == null || sessions.containsKey(id) || saved == null) { loginRetries.remove(id); continue; }
-            try {
-                if (saved.matches(recovery(id))) restoreLogin(p);
-                else recover(p);
-            } catch (IOException e) { recover(p); } // Recheck a removed or unreadable journal through normal recovery.
+            if (p == null || sessions.containsKey(id)) loginRetries.remove(id);
+            else restore(p, null);
         }
         for (Match m : List.copyOf(matches.values())) {
             if (m.arena.solo()) continue;
@@ -411,23 +395,34 @@ final class GameEngine {
         Player p = Bukkit.getPlayer(s.player); if (p == null) return;
         long elapsed = s.elapsed();
         if (s.arena.solo() && s.arena.expired(elapsed)) plugin.message(p, "Time is up.");
-        else { s.pendingWin = true; s.finishTime = elapsed; }
+        else {
+            s.pendingWin = true; s.finishTime = elapsed;
+            pendingWins.put(s.player, new PendingWin(s.arena, store.arenas.get(s.arena.id), s.sessionId,
+                elapsed, List.copyOf(s.arena.rewards)));
+        }
         leave(p);
     }
-    void completeWin(Player p, Session s) {
-        PendingWin pending = disconnectedWins.remove(s.player);
-        try { store.win(s.player, s.arena.id, s.finishTime); }
-        catch (IOException e) { plugin.failure(p, "Could not save your result; rewards were withheld", e); return; }
-        if (pending != null && !pending.rewards().equals(s.arena.rewards)) {
-            plugin.message(p, "Your win was saved. The arena's rewards changed during recovery.");
-            plugin.getLogger().warning("Withheld changed reward commands for " + s.player + " in " + s.arena.id);
+    private void completeWin(Player p, RecoveryJournal saved) {
+        UUID id = p.getUniqueId();
+        PendingWin win = pendingWins.remove(id);
+        if (win == null) return;
+        Arena arena = win.arena();
+        if (!win.sessionId().equals(saved.session()) || !arena.id.equals(saved.arena())
+            || store.arenas.get(arena.id) != win.definition()) {
+            plugin.getLogger().warning("Arena or session changed before recovery. Withheld pending win for " + id + " in " + arena.id);
             return;
         }
-        plugin.message(p, "You won " + s.arena.name + " in " + s.finishTime / 1000.0 + "s!");
-        List<String> rewards = List.copyOf(s.arena.rewards);
-        for (int i = 0; i < rewards.size(); i++) {
-            String command = rewards.get(i).replace("{player}", p.getName()).replace("{uuid}", s.player.toString()).replace("{arena}", s.arena.id);
-            String context = "Reward " + (i + 1) + " for " + s.player + " in " + s.arena.id;
+        try { store.win(id, arena.id, win.finishTime()); }
+        catch (IOException e) { plugin.failure(p, "Could not save your result; rewards were withheld", e); return; }
+        if (!win.rewards().equals(arena.rewards)) {
+            plugin.message(p, "Your win was saved. The arena's rewards changed during recovery.");
+            plugin.getLogger().warning("Withheld changed reward commands for " + id + " in " + arena.id);
+            return;
+        }
+        plugin.message(p, "You won " + arena.name + " in " + win.finishTime() / 1000.0 + "s!");
+        for (int i = 0; i < win.rewards().size(); i++) {
+            String command = win.rewards().get(i).replace("{player}", p.getName()).replace("{uuid}", id.toString()).replace("{arena}", arena.id);
+            String context = "Reward " + (i + 1) + " for " + id + " in " + arena.id;
             try {
                 if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command)) plugin.getLogger().warning(context + " was not recognized.");
             } catch (RuntimeException e) {
