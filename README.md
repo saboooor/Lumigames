@@ -170,7 +170,7 @@ Named loadouts include current potion effects:
 
 Players choose named kits in their lobby dialog or with `/lg loadout archer`. Team kits named `red` and `blue` take priority. Loadout selection closes when the match starts. Save loadouts outside a minigame. Remove one with `/lg admin remove-loadout arena archer`.
 
-For paintball, use a `KILLS` arena, save a snowball kit, and enable `paintball` and optionally `infinite-ammo`. Snowball and egg hits become lethal; friendly-fire rules still apply. Infinite ammo supports thrown snowballs/eggs and bows.
+For paintball, use a `KILLS` arena, save a snowball kit, and enable `paintball` and optionally `infinite-ammo`. Snowball and egg hits become lethal; friendly-fire rules still apply. Infinite ammo keeps thrown snowballs and eggs in their original stacks. For a bow, include at least one arrow in the loadout. Each consumed arrow is refunded with its item data, and the shot cannot be picked up again. Crossbows use normal ammunition.
 
 For treasure hunts, look at each desired block within six blocks and use `/lg admin set hunt treasure`. Treasure inventories are never opened or emptied. Use `/lg admin clear-treasures hunt` to clear the locations.
 
